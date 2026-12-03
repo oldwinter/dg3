@@ -2,7 +2,7 @@ import assert from "node:assert"
 import { readFileSync } from "node:fs"
 import test, { describe } from "node:test"
 import YAML from "yaml"
-import { getFontSpecificationName, joinStyles } from "./theme"
+import { getFontSpecificationName, googleFontHref, joinStyles } from "./theme"
 import {
   getThemePreset,
   getThemePresetFromEnvironment,
@@ -86,6 +86,15 @@ describe("theme presets", () => {
       yaml.configuration.theme.typography.code,
       getFontSpecificationName(preset.typography.code),
     )
+  })
+
+  test("uses a valid Simplified Chinese Google Font for body typography", () => {
+    const preset = quartzThemePresets.oldwinter
+    const href = googleFontHref(preset)
+
+    assert.strictEqual(getFontSpecificationName(preset.typography.body), "Noto Sans SC")
+    assert.doesNotMatch(href, /LXGW WenKai/)
+    assert.match(href, /family=Noto Sans SC:wght@400;600/)
   })
 
   test("rejects unknown theme preset names", () => {

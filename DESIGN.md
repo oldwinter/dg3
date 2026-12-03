@@ -84,7 +84,7 @@ The baseline typography from `quartz.config.yaml` remains the design system cont
 | Role | Font | Usage |
 | --- | --- | --- |
 | Header | `Schibsted Grotesk` | Page titles, section headings, toolbar labels when needed. |
-| Body | `LXGW WenKai` | Long-form reading, note bodies, lists, navigation text. |
+| Body | `Noto Sans SC` | Long-form reading, note bodies, lists, navigation text. |
 | Code | `IBM Plex Mono` | Code blocks, inline code, technical labels, generated diagnostics. |
 
 Typography should optimize reading comfort over brand imitation. Presets must not swap fonts to brand fonts, load remote brand typefaces, or copy proprietary typography. Inspired references may inform weight and density, but Quartz content should keep stable metrics across all presets so changing themes does not reflow the page.

@@ -1,9 +1,71 @@
+import { cloneElement, ComponentChildren, VNode } from "preact"
 import { i18n } from "../i18n"
 import { FullSlug, getFileExtension, joinSegments, pathToRoot } from "../util/path"
+import { encodeMetaUrl } from "../util/metaUrl"
 import { CSSResourceToStyleElement, JSResourceToScriptElement } from "../util/resources"
 import { googleFontHref, googleFontSubsetHref } from "../util/theme"
 import { QuartzComponent, QuartzComponentConstructor, QuartzComponentProps } from "./types"
 import { unescapeHTML } from "../util/escape"
+
+const URL_META_KEYS = new Set([
+  "og:image",
+  "og:image:url",
+  "og:image:secure_url",
+  "twitter:image",
+  "og:url",
+  "twitter:url",
+])
+
+type MetaElementProps = {
+  property?: unknown
+  name?: unknown
+  content?: unknown
+  children?: ComponentChildren
+}
+
+function isVNodeLike(node: unknown): node is VNode<MetaElementProps> {
+  return (
+    typeof node === "object" &&
+    node !== null &&
+    "type" in node &&
+    "props" in node &&
+    typeof node.props === "object" &&
+    node.props !== null
+  )
+}
+
+/** @internal Exported for testing only. */
+export function normalizeHeadMetaUrls(node: ComponentChildren): ComponentChildren {
+  if (Array.isArray(node)) {
+    return node.map((child) => normalizeHeadMetaUrls(child))
+  }
+
+  if (!isVNodeLike(node)) {
+    return node
+  }
+
+  if (node.type === "meta" && typeof node.props.content === "string") {
+    const rawKey =
+      typeof node.props.property === "string"
+        ? node.props.property
+        : typeof node.props.name === "string"
+          ? node.props.name
+          : ""
+    if (URL_META_KEYS.has(rawKey.toLowerCase())) {
+      const encoded = encodeMetaUrl(node.props.content)
+      if (encoded !== node.props.content) {
+        return cloneElement(node, { content: encoded })
+      }
+    }
+    return node
+  }
+
+  if (node.props.children !== undefined) {
+    return cloneElement(node, { children: normalizeHeadMetaUrls(node.props.children) })
+  }
+
+  return node
+}
 
 export default (() => {
   const Head: QuartzComponent = ({
@@ -28,11 +90,12 @@ export default (() => {
     const iconPath = joinSegments(baseDir, "static/icon.png")
 
     // Url of current page
-    const socialUrl =
+    const rawSocialUrl =
       fileData.slug === "404" ? url.toString() : joinSegments(url.toString(), fileData.slug!)
+    const socialUrl = encodeMetaUrl(rawSocialUrl)
 
     const usesCustomOgImage = ctx.cfg.plugins.emitters.some((e) => e.name === "CustomOgImages")
-    const ogImageDefaultPath = `https://${cfg.baseUrl}/static/og-image.png`
+    const ogImageDefaultPath = encodeMetaUrl(`https://${cfg.baseUrl}/static/og-image.png`)
     const readerModePersistenceScript = `
       (() => {
         const storageKey = "reader-mode"
@@ -136,11 +199,8 @@ export default (() => {
           .filter((resource) => resource.loadTime === "beforeDOMReady")
           .map((res) => JSResourceToScriptElement(res, true))}
         {additionalHead.map((resource) => {
-          if (typeof resource === "function") {
-            return resource(fileData)
-          } else {
-            return resource
-          }
+          const headNode = typeof resource === "function" ? resource(fileData) : resource
+          return normalizeHeadMetaUrls(headNode)
         })}
         <script dangerouslySetInnerHTML={{ __html: readerModePersistenceScript }}></script>
       </head>
