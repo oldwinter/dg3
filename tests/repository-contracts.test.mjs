@@ -93,4 +93,11 @@ test("Netlify Node and npm runtime versions satisfy package.json engines and pac
       "netlify.toml NPM_VERSION must match package.json packageManager",
     )
   }
+
+  const netlifyCommandMatch = netlifyToml.match(/^\s*command\s*=\s*"([^"]+)"/m)
+  assert.ok(netlifyCommandMatch, "netlify.toml must declare build.command")
+  assert.ok(
+    netlifyCommandMatch[1].includes(`npm install --global npm@${netlifyNpmVersion}`),
+    `netlify.toml build.command must install npm@${netlifyNpmVersion} globally before invoking npx`,
+  )
 })
