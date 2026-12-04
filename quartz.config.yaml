@@ -16,7 +16,7 @@ configuration:
     cdnCaching: true
     typography:
       header: Schibsted Grotesk
-      body: LXGW WenKai
+      body: Noto Sans SC
       code: IBM Plex Mono
     colors:
       lightMode:

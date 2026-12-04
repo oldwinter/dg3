@@ -18,9 +18,9 @@ const typography = {
     weights: [400, 600, 700],
   },
   body: {
-    name: "LXGW WenKai",
+    name: "Noto Sans SC",
     weights: [400, 600],
-    includeItalic: true,
+    includeItalic: false,
   },
   code: {
     name: "IBM Plex Mono",
