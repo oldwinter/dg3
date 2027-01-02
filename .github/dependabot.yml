@@ -9,6 +9,19 @@ updates:
         applies-to: "version-updates"
         patterns:
           - "*"
+  - package-ecosystem: "npm"
+    directory: "/local-plugins/theme-switcher"
+    schedule:
+      interval: "weekly"
+    groups:
+      theme-switcher-dependencies:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -198,7 +198,7 @@ async function renderMermaidDiagrams() {
 
   const textMapping: WeakMap<HTMLElement, string> = new WeakMap();
   for (const node of nodes) {
-    textMapping.set(node, node.innerText);
+    textMapping.set(node, node.textContent ?? "");
   }
 
   async function renderMermaid() {
@@ -207,7 +207,7 @@ async function renderMermaidDiagrams() {
       node.removeAttribute("data-processed");
       const oldText = textMapping.get(node);
       if (oldText) {
-        node.innerHTML = oldText;
+        node.textContent = oldText;
       }
     }
 
@@ -222,7 +222,7 @@ async function renderMermaidDiagrams() {
     const darkMode = document.documentElement.getAttribute("saved-theme") === "dark";
     mermaid.initialize({
       startOnLoad: false,
-      securityLevel: "loose",
+      securityLevel: "strict",
       theme: darkMode ? "dark" : "base",
       themeVariables: {
         fontFamily: computedStyleMap["--codeFont"],

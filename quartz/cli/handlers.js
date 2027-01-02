@@ -8,10 +8,10 @@ import { intro, outro, select, text } from "@clack/prompts"
 import { rm } from "fs/promises"
 import chokidar from "chokidar"
 import prettyBytes from "pretty-bytes"
-import { execSync, spawnSync } from "child_process"
+import { execFileSync, spawnSync } from "child_process"
 import http from "http"
 import serveHandler from "serve-handler"
-import { WebSocketServer } from "ws"
+import { WebSocket, WebSocketServer } from "ws"
 import { randomUUID } from "crypto"
 import { Mutex } from "async-mutex"
 import { CreateArgv } from "./args.js"
@@ -49,6 +49,77 @@ import {
   cacheFile,
   cwd,
 } from "./constants.js"
+
+function ensureUpstreamRemote() {
+  const show = spawnSync("git", ["remote", "show", "upstream"], { stdio: "ignore" })
+  if (show.status !== 0) {
+    spawnSync("git", ["remote", "add", "upstream", QUARTZ_SOURCE_REPO], { stdio: "ignore" })
+  }
+}
+
+export function resolveServeRequest(outputDir, baseDir, rawUrl) {
+  const rawPath = (rawUrl ?? "/").split("?")[0]
+  if (rawPath.includes("\0") || rawPath.includes("\\") || /[\r\n]/.test(rawPath)) {
+    return { action: "bad_request" }
+  }
+  let decoded
+  try {
+    decoded = decodeURIComponent(rawPath)
+  } catch {
+    return { action: "bad_request" }
+  }
+  if (decoded.includes("\0") || decoded.includes("\\") || /[\r\n]/.test(decoded)) {
+    return { action: "bad_request" }
+  }
+
+  const normalized = path.posix.normalize("/" + decoded.replace(/^\/+/, ""))
+  const outputRoot = path.resolve(outputDir)
+
+  const safeExists = (relPosixPath) => {
+    const trimmed = relPosixPath.replace(/^\/+/, "")
+    if (trimmed === "") return false
+    const candidate = path.resolve(outputRoot, trimmed)
+    const rel = path.relative(outputRoot, candidate)
+    if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) {
+      return false
+    }
+    return fs.existsSync(candidate)
+  }
+
+  const safeLocation = (targetPath) => {
+    const cleanBase = baseDir ? "/" + baseDir.replace(/^\/+|\/+$/g, "") : ""
+    const cleanTarget = "/" + targetPath.replace(/^\/+/, "")
+    return cleanBase + cleanTarget
+  }
+
+  if (normalized.endsWith("/")) {
+    const indexFp = path.posix.join(normalized, "index.html")
+    if (safeExists(indexFp)) {
+      return { action: "serve", url: normalized }
+    }
+    let base = normalized.slice(0, -1)
+    if (base !== "" && path.posix.extname(base) === "") {
+      base += ".html"
+    }
+    if (base !== "" && safeExists(base)) {
+      return { action: "redirect", location: safeLocation(normalized.slice(0, -1)) }
+    }
+  } else {
+    let base = normalized
+    if (path.posix.extname(base) === "") {
+      base += ".html"
+    }
+    if (safeExists(base)) {
+      return { action: "serve", url: normalized }
+    }
+    const indexFp = path.posix.join(normalized, "index.html")
+    if (safeExists(indexFp)) {
+      return { action: "redirect", location: safeLocation(normalized + "/") }
+    }
+  }
+
+  return { action: "serve", url: normalized }
+}
 
 /**
  * Resolve content directory path
@@ -305,9 +376,7 @@ See the [documentation](https://quartz.jzhao.xyz) for how to get started.
   await handlePluginResolve()
 
   // setup remote
-  execSync(`git remote show upstream || git remote add upstream ${QUARTZ_SOURCE_REPO}`, {
-    stdio: "ignore",
-  })
+  ensureUpstreamRemote()
 
   outro(`You're all set! Not sure what to do next? Try:
   • Customizing Quartz a bit more by editing \`quartz.config.yaml\`
@@ -408,24 +477,27 @@ export async function handleBuild(argv) {
     const buildStart = new Date().getTime()
     lastBuildMs = buildStart
     const release = await buildMutex.acquire()
-    if (lastBuildMs > buildStart) {
+    let result
+    try {
+      if (lastBuildMs > buildStart) {
+        return
+      }
+
+      if (cleanupBuild) {
+        console.log(styleText("yellow", "Detected a source code change, doing a hard rebuild..."))
+        await cleanupBuild()
+      }
+
+      result = await ctx.rebuild().catch((err) => {
+        console.error(
+          `${styleText("red", "Failed to build Quartz.")} Check for syntax errors in your configuration or plugins.`,
+        )
+        console.log(`Reason: ${styleText("gray", err.message ?? String(err))}`)
+        process.exit(1)
+      })
+    } finally {
       release()
-      return
     }
-
-    if (cleanupBuild) {
-      console.log(styleText("yellow", "Detected a source code change, doing a hard rebuild..."))
-      await cleanupBuild()
-    }
-
-    const result = await ctx.rebuild().catch((err) => {
-      console.error(
-        `${styleText("red", "Failed to build Quartz.")} Check for syntax errors in your configuration or plugins.`,
-      )
-      console.log(`Reason: ${styleText("gray", err.message ?? String(err))}`)
-      process.exit(1)
-    })
-    release()
 
     if (argv.bundleInfo) {
       const outputFileName = "quartz/.quartz-cache/transpiled-build.mjs"
@@ -449,8 +521,17 @@ export async function handleBuild(argv) {
 
   let clientRefresh = () => {}
   if (argv.serve) {
-    const connections = []
-    clientRefresh = () => connections.forEach((conn) => conn.send("rebuild"))
+    let wss = null
+    clientRefresh = () => {
+      if (!wss) return
+      for (const client of wss.clients) {
+        if (client.readyState === WebSocket.OPEN) {
+          try {
+            client.send("rebuild")
+          } catch {}
+        }
+      }
+    }
 
     if (argv.baseDir !== "" && !argv.baseDir.startsWith("/")) {
       argv.baseDir = "/" + argv.baseDir
@@ -475,85 +556,58 @@ export async function handleBuild(argv) {
 
       const serve = async () => {
         const release = await buildMutex.acquire()
-        await serveHandler(req, res, {
-          public: argv.output,
-          directoryListing: false,
-          headers: [
-            {
-              source: "**/*.*",
-              headers: [{ key: "Content-Disposition", value: "inline" }],
-            },
-            {
-              source: "**/*.webp",
-              headers: [{ key: "Content-Type", value: "image/webp" }],
-            },
-            // fixes bug where avif images are displayed as text instead of images (future proof)
-            {
-              source: "**/*.avif",
-              headers: [{ key: "Content-Type", value: "image/avif" }],
-            },
-          ],
-        })
-        const status = res.statusCode
-        const statusString =
-          status >= 200 && status < 300
-            ? styleText("green", `[${status}]`)
-            : styleText("red", `[${status}]`)
-        console.log(statusString + styleText("gray", ` ${argv.baseDir}${req.url}`))
-        release()
+        try {
+          await serveHandler(req, res, {
+            public: argv.output,
+            directoryListing: false,
+            headers: [
+              {
+                source: "**/*.*",
+                headers: [{ key: "Content-Disposition", value: "inline" }],
+              },
+              {
+                source: "**/*.webp",
+                headers: [{ key: "Content-Type", value: "image/webp" }],
+              },
+              // fixes bug where avif images are displayed as text instead of images (future proof)
+              {
+                source: "**/*.avif",
+                headers: [{ key: "Content-Type", value: "image/avif" }],
+              },
+            ],
+          })
+          const status = res.statusCode
+          const statusString =
+            status >= 200 && status < 300
+              ? styleText("green", `[${status}]`)
+              : styleText("red", `[${status}]`)
+          console.log(statusString + styleText("gray", ` ${argv.baseDir}${req.url}`))
+        } finally {
+          release()
+        }
       }
 
-      const redirect = (newFp) => {
-        newFp = argv.baseDir + newFp
+      const redirect = (location) => {
         res.writeHead(302, {
-          Location: newFp,
+          Location: location,
         })
         console.log(
           styleText("yellow", "[302]") +
-            styleText("gray", ` ${argv.baseDir}${req.url} -> ${newFp}`),
+            styleText("gray", ` ${argv.baseDir}${req.url} -> ${location}`),
         )
         res.end()
       }
 
-      let fp = req.url?.split("?")[0] ?? "/"
-
-      // handle redirects
-      if (fp.endsWith("/")) {
-        // /trailing/
-        // does /trailing/index.html exist? if so, serve it
-        const indexFp = path.posix.join(fp, "index.html")
-        if (fs.existsSync(path.posix.join(argv.output, indexFp))) {
-          req.url = fp
-          return serve()
-        }
-
-        // does /trailing.html exist? if so, redirect to /trailing
-        let base = fp.slice(0, -1)
-        if (path.extname(base) === "") {
-          base += ".html"
-        }
-        if (fs.existsSync(path.posix.join(argv.output, base))) {
-          return redirect(fp.slice(0, -1))
-        }
-      } else {
-        // /regular
-        // does /regular.html exist? if so, serve it
-        let base = fp
-        if (path.extname(base) === "") {
-          base += ".html"
-        }
-        if (fs.existsSync(path.posix.join(argv.output, base))) {
-          req.url = fp
-          return serve()
-        }
-
-        // does /regular/index.html exist? if so, redirect to /regular/
-        let indexFp = path.posix.join(fp, "index.html")
-        if (fs.existsSync(path.posix.join(argv.output, indexFp))) {
-          return redirect(fp + "/")
-        }
+      const resolved = resolveServeRequest(argv.output, argv.baseDir, req.url)
+      if (resolved.action === "bad_request") {
+        res.writeHead(400)
+        res.end()
+        return
       }
-
+      if (resolved.action === "redirect") {
+        return redirect(resolved.location)
+      }
+      req.url = resolved.url
       return serve()
     })
 
@@ -566,8 +620,9 @@ export async function handleBuild(argv) {
       }
       throw err
     })
-    server.listen(argv.port)
-    const wss = new WebSocketServer({ port: argv.wsPort })
+    const bindHost = argv.host || "127.0.0.1"
+    server.listen(argv.port, bindHost)
+    wss = new WebSocketServer({ host: bindHost, port: argv.wsPort })
     wss.on("error", (err) => {
       if (err.code === "EADDRINUSE") {
         console.error(
@@ -577,11 +632,13 @@ export async function handleBuild(argv) {
       }
       throw err
     })
-    wss.on("connection", (ws) => connections.push(ws))
+    wss.on("connection", (ws) => {
+      ws.on("error", () => {})
+    })
     console.log(
       styleText(
         "cyan",
-        `Started a Quartz server listening at http://localhost:${argv.port}${argv.baseDir}`,
+        `Started a Quartz server listening at http://${bindHost === "0.0.0.0" ? "localhost" : bindHost}:${argv.port}${argv.baseDir}`,
       ),
     )
   } else {
@@ -619,7 +676,7 @@ export async function handleUpgrade(argv) {
   const contentFolder = resolveContentPath(argv.directory)
   console.log(`\n${styleText(["bgGreen", "black"], ` Quartz v${version} `)} \n`)
   console.log("Backing up your content")
-  execSync(`git remote show upstream || git remote add upstream ${QUARTZ_SOURCE_REPO}`)
+  ensureUpstreamRemote()
   await stashContentFolder(contentFolder)
 
   const lockfileBackup = LOCKFILE_PATH + ".bak"
@@ -640,12 +697,12 @@ export async function handleUpgrade(argv) {
     if (hasLockfile) {
       try {
         fs.copyFileSync(lockfileBackup, LOCKFILE_PATH)
-        execSync(`git add ${LOCKFILE_PATH}`)
-        const remaining = execSync("git diff --name-only --diff-filter=U", {
+        execFileSync("git", ["add", "--", LOCKFILE_PATH])
+        const remaining = execFileSync("git", ["diff", "--name-only", "--diff-filter=U"], {
           encoding: "utf-8",
         }).trim()
         if (remaining.length === 0) {
-          execSync("git commit --no-edit")
+          execFileSync("git", ["commit", "--no-edit"])
           pullOk = true
           console.log(styleText("cyan", "Resolved quartz.lock.json merge conflict automatically."))
         }

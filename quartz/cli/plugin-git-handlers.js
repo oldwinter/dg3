@@ -1,7 +1,7 @@
 import fs from "fs"
 import path from "path"
 import os from "os"
-import { exec as execCb, execSync } from "child_process"
+import { execFile as execFileCb, execFileSync } from "child_process"
 import { styleText, promisify } from "util"
 import {
   readPluginsJson,
@@ -19,27 +19,82 @@ import {
   formatSource,
   resolveLockfileName,
   getNameOverrides,
+  validatePluginName,
+  validateNpmPackageName,
+  validateGitRef,
+  validateGitCommit,
+  validateGitHttpsUrl,
+  resolvePluginDir,
+  resolveSubdirPath,
 } from "./plugin-data.js"
 import { symlinkOrCopySync } from "./helpers.js"
 
 const INTERNAL_EXPORTS = new Set(["manifest", "default"])
+const SAFE_TS_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+const FORBIDDEN_CONFIG_KEYS = new Set(["__proto__", "constructor", "prototype"])
 
-const execAsync = promisify(execCb)
+const execFileAsync = promisify(execFileCb)
+
+function getNpmInvocation(args) {
+  const npmExecPath = process.env.npm_execpath
+  if (npmExecPath && /\.(?:[cm]?js)$/i.test(npmExecPath) && fs.existsSync(npmExecPath)) {
+    return { command: process.execPath, args: [npmExecPath, ...args] }
+  }
+  const bundledNpmCli = path.join(
+    path.dirname(process.execPath),
+    "node_modules",
+    "npm",
+    "bin",
+    "npm-cli.js",
+  )
+  if (fs.existsSync(bundledNpmCli)) {
+    return { command: process.execPath, args: [bundledNpmCli, ...args] }
+  }
+  return { command: "npm", args }
+}
+
+function runGitAsync(args, opts = {}) {
+  return execFileAsync("git", args, opts)
+}
+
+function runNpmAsync(args, opts = {}) {
+  const invocation = getNpmInvocation(args)
+  return execFileAsync(invocation.command, invocation.args, opts)
+}
+
+function runNpmSync(args, opts = {}) {
+  const invocation = getNpmInvocation(args)
+  return execFileSync(invocation.command, invocation.args, opts)
+}
+
+export function buildGitCloneArgs(url, dest, ref) {
+  const safeUrl = validateGitHttpsUrl(url)
+  const args = ["clone", "--depth", "1"]
+  if (ref) {
+    args.push("--branch", validateGitRef(ref))
+  }
+  args.push("--", safeUrl, dest)
+  return args
+}
+
+function tryResolvePluginDir(name) {
+  try {
+    return resolvePluginDir(name)
+  } catch {
+    return null
+  }
+}
 
 async function cloneWithSubdirAsync({ url, ref, subdir, pluginDir }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "quartz-plugin-"))
   try {
-    if (ref) {
-      await execAsync(`git clone --depth 1 --branch ${ref} "${url}" "${tmpDir}"`)
-    } else {
-      await execAsync(`git clone --depth 1 "${url}" "${tmpDir}"`)
-    }
-    const subdirPath = path.join(tmpDir, subdir)
+    await runGitAsync(buildGitCloneArgs(url, tmpDir, ref))
+    const subdirPath = resolveSubdirPath(tmpDir, subdir)
     if (!fs.existsSync(subdirPath)) {
       throw new Error(`Subdirectory "${subdir}" not found in cloned repository`)
     }
     fs.cpSync(subdirPath, pluginDir, { recursive: true })
-    const { stdout } = await execAsync("git rev-parse HEAD", { cwd: tmpDir })
+    const { stdout } = await runGitAsync(["rev-parse", "HEAD"], { cwd: tmpDir })
     return stdout.trim()
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -56,12 +111,12 @@ async function buildPluginAsync(pluginDir, name) {
   try {
     const skipBuild = !needsBuild(pluginDir)
     console.log(styleText("cyan", `  → ${name}: installing dependencies...`))
-    await execAsync("npm install --ignore-scripts", { cwd: pluginDir })
+    await runNpmAsync(["install", "--ignore-scripts"], { cwd: pluginDir })
     if (!skipBuild) {
       console.log(styleText("cyan", `  → ${name}: building...`))
-      await execAsync("npm run build", { cwd: pluginDir })
+      await runNpmAsync(["run", "build"], { cwd: pluginDir })
     }
-    await execAsync("npm prune --omit=dev", { cwd: pluginDir })
+    await runNpmAsync(["prune", "--omit=dev"], { cwd: pluginDir })
     linkPeerPlugins(pluginDir)
     return true
   } catch (error) {
@@ -140,17 +195,25 @@ function linkPeerPlugins(pluginDir) {
   const peers = pkg.peerDependencies ?? {}
 
   const quartzRoot = path.resolve(pluginDir, "..", "..", "..")
-  const hostNodeModules = path.join(quartzRoot, "node_modules")
+  const hostNodeModules = path.resolve(quartzRoot, "node_modules")
+  const pluginNodeModules = path.resolve(pluginDir, "node_modules")
 
   for (const peerName of Object.keys(peers)) {
-    const peerNodeModulesPath = path.join(pluginDir, "node_modules", ...peerName.split("/"))
+    try {
+      validateNpmPackageName(peerName)
+    } catch {
+      continue
+    }
+    const peerNodeModulesPath = path.resolve(pluginNodeModules, ...peerName.split("/"))
+    const peerRel = path.relative(pluginNodeModules, peerNodeModulesPath)
+    if (!peerRel || peerRel.startsWith("..") || path.isAbsolute(peerRel)) continue
     if (fs.existsSync(peerNodeModulesPath)) continue
 
     if (peerName.startsWith("@quartz-community/")) {
       const siblingPlugin = findPluginByPackageName(peerName)
       if (!siblingPlugin) continue
 
-      const scopeDir = path.join(pluginDir, "node_modules", peerName.split("/")[0])
+      const scopeDir = path.resolve(pluginNodeModules, peerName.split("/")[0])
       fs.mkdirSync(scopeDir, { recursive: true })
 
       const target = path.relative(scopeDir, siblingPlugin)
@@ -158,15 +221,17 @@ function linkPeerPlugins(pluginDir) {
       continue
     }
 
-    const hostPeerPath = path.join(hostNodeModules, ...peerName.split("/"))
+    const hostPeerPath = path.resolve(hostNodeModules, ...peerName.split("/"))
+    const hostRel = path.relative(hostNodeModules, hostPeerPath)
+    if (!hostRel || hostRel.startsWith("..") || path.isAbsolute(hostRel)) continue
     if (!fs.existsSync(hostPeerPath)) continue
 
     const parts = peerName.split("/")
     if (parts.length > 1) {
-      const scopeDir = path.join(pluginDir, "node_modules", parts[0])
+      const scopeDir = path.resolve(pluginNodeModules, parts[0])
       fs.mkdirSync(scopeDir, { recursive: true })
     } else {
-      fs.mkdirSync(path.join(pluginDir, "node_modules"), { recursive: true })
+      fs.mkdirSync(pluginNodeModules, { recursive: true })
     }
 
     const target = path.relative(path.dirname(peerNodeModulesPath), hostPeerPath)
@@ -203,20 +268,23 @@ const PLUGIN_TYPE_PATTERN =
   /Quartz(?:Emitter|Transformer|Filter|PageType)Plugin|QuartzComponentConstructor|\(.*\)\s*=>\s*QuartzComponent\b/
 
 function resolveOriginalName(exportName, dtsContent) {
+  if (!SAFE_TS_IDENTIFIER.test(exportName)) return exportName
   const aliasPattern = new RegExp(`(\\w+)\\s+as\\s+${exportName}\\b`)
   const match = dtsContent.match(aliasPattern)
   return match ? match[1] : exportName
 }
 
 function isOverridableExport(name, dtsContent) {
+  if (!SAFE_TS_IDENTIFIER.test(name)) return false
   const declName = resolveOriginalName(name, dtsContent)
+  if (!SAFE_TS_IDENTIFIER.test(declName)) return false
   const declPattern = new RegExp(`declare\\s+const\\s+${declName}\\s*:\\s*(.+?)(?:;|$)`, "m")
   const match = dtsContent.match(declPattern)
   if (!match) return false
   return PLUGIN_TYPE_PATTERN.test(match[1])
 }
 
-function parseExportsFromDts(content) {
+export function parseExportsFromDts(content) {
   const exports = []
   const exportMatches = content.matchAll(/export\s*{\s*([^}]+)\s*}(?:\s*from\s*['"]([^'"]+)['"])?/g)
   for (const match of exportMatches) {
@@ -231,6 +299,7 @@ function parseExportsFromDts(content) {
       const cleanName = name.split(" as ").pop()?.trim() || name.trim()
       if (cleanName && !cleanName.startsWith("_") && !INTERNAL_EXPORTS.has(cleanName)) {
         const finalName = cleanName.replace(/^type\s+/, "")
+        if (!SAFE_TS_IDENTIFIER.test(finalName)) continue
         if (name.includes("type ")) {
           exports.push(`type ${finalName}`)
         } else {
@@ -246,7 +315,8 @@ async function regeneratePluginIndex() {
   if (!fs.existsSync(PLUGINS_DIR)) return
 
   const pluginDirs = fs.readdirSync(PLUGINS_DIR).filter((name) => {
-    const pluginPath = path.join(PLUGINS_DIR, name)
+    const pluginPath = tryResolvePluginDir(name)
+    if (!pluginPath) return false
     return fs.statSync(pluginPath).isDirectory()
   })
 
@@ -255,7 +325,7 @@ async function regeneratePluginIndex() {
   const nameCount = new Map()
 
   for (const pluginName of pluginDirs) {
-    const pluginDir = path.join(PLUGINS_DIR, pluginName)
+    const pluginDir = resolvePluginDir(pluginName)
     const distIndex = path.join(pluginDir, "dist", "index.d.ts")
 
     if (!fs.existsSync(distIndex)) continue
@@ -285,7 +355,7 @@ async function regeneratePluginIndex() {
   // Type re-exports
   for (const [pluginName, { types }] of pluginExports) {
     if (types.length > 0) {
-      lines.push(`export type { ${types.join(", ")} } from "./${pluginName}"`)
+      lines.push(`export type { ${types.join(", ")} } from ${JSON.stringify(`./${pluginName}`)}`)
     }
   }
 
@@ -294,7 +364,7 @@ async function regeneratePluginIndex() {
     if (passthrough.length === 0) continue
     const unique = passthrough.filter((n) => (nameCount.get(n) ?? 0) === 1)
     if (unique.length > 0) {
-      lines.push(`export { ${unique.join(", ")} } from "./${pluginName}"`)
+      lines.push(`export { ${unique.join(", ")} } from ${JSON.stringify(`./${pluginName}`)}`)
     }
   }
   lines.push("")
@@ -305,11 +375,11 @@ async function regeneratePluginIndex() {
   )
   for (const [pluginName, { overridable }] of pluginExports) {
     if (overridable.length === 0) continue
-    const escapedName = pluginName.replace(/"/g, '\\"')
-    lines.push(`  "${escapedName}": {`)
+    const nameLiteral = JSON.stringify(pluginName)
+    lines.push(`  ${nameLiteral}: {`)
     for (const n of overridable) {
       lines.push(
-        `    ${n}: (...args: unknown[]) => { componentRegistry.setOptionOverrides("${escapedName}", args[0] as Record<string, unknown>); },`,
+        `    ${n}: (...args: unknown[]) => { componentRegistry.setOptionOverrides(${nameLiteral}, args[0] as Record<string, unknown>); },`,
       )
     }
     lines.push(`  },`)
@@ -325,9 +395,9 @@ async function regeneratePluginIndex() {
     const conflicting = overridable.filter((n) => (nameCount.get(n) ?? 0) > 1)
 
     if (unique.length > 0) {
-      const escapedName = pluginName.replace(/"/g, '\\"')
+      const nameLiteral = JSON.stringify(pluginName)
       for (const n of unique) {
-        lines.push(`export const ${n} = plugins["${escapedName}"].${n}`)
+        lines.push(`export const ${n} = plugins[${nameLiteral}].${n}`)
       }
     }
 
@@ -335,7 +405,7 @@ async function regeneratePluginIndex() {
       for (const n of conflicting) {
         console.warn(
           styleText("yellow", `⚠`),
-          `Export "${n}" conflicts across plugins — use plugins["${pluginName}"].${n} in quartz.ts`,
+          `Export "${n}" conflicts across plugins — use plugins[${JSON.stringify(pluginName)}].${n} in quartz.ts`,
         )
       }
     }
@@ -434,8 +504,24 @@ export async function handlePluginInstallUnified({
         })
       }
 
-      const lsRemoteRef = row.entry.ref ? `refs/heads/${row.entry.ref}` : "HEAD"
-      return execAsync(`git ls-remote "${row.entry.resolved}" ${lsRemoteRef}`)
+      let safeResolved
+      let lsRemoteRef
+      try {
+        safeResolved = validateGitHttpsUrl(row.entry.resolved)
+        lsRemoteRef = row.entry.ref ? `refs/heads/${validateGitRef(row.entry.ref)}` : "HEAD"
+      } catch {
+        const installed = row.entry.commit.slice(0, 7)
+        const latest = "?"
+        const statusLabel = styleText("red", "check failed")
+        updateRow(index, installed, latest, statusLabel)
+        return Promise.resolve({
+          index,
+          installed,
+          latest,
+          status: "check failed",
+        })
+      }
+      return runGitAsync(["ls-remote", "--", safeResolved, lsRemoteRef])
         .then(({ stdout }) => {
           const latestCommit = stdout.split("\t")[0].trim()
           const isCurrent = latestCommit === row.entry.commit
@@ -505,7 +591,8 @@ export async function handlePluginInstallUnified({
     const missing = pluginsJson.plugins
       .filter((entry) => {
         const name = extractPluginName(entry.source)
-        const pluginDir = path.join(PLUGINS_DIR, name)
+        const pluginDir = tryResolvePluginDir(name)
+        if (!pluginDir) return false
         if (lockfile.plugins[name] && fs.existsSync(pluginDir)) return false
         const src = getSourceUrl(entry.source)
         return (
@@ -574,7 +661,7 @@ export async function handlePluginInstallUnified({
     for (const entry of missing) {
       try {
         const { name, url, ref, local, subdir } = parseGitSource(entry.source)
-        const pluginDir = path.join(PLUGINS_DIR, name)
+        const pluginDir = resolvePluginDir(name)
 
         if (fs.existsSync(pluginDir)) {
           if (local) {
@@ -609,7 +696,7 @@ export async function handlePluginInstallUnified({
 
         if (local) {
           let resolvedPath = path.resolve(url)
-          if (subdir) resolvedPath = path.join(resolvedPath, subdir)
+          if (subdir) resolvedPath = resolveSubdirPath(resolvedPath, subdir)
           if (!fs.existsSync(resolvedPath)) {
             console.log(styleText("red", `✗ Local path does not exist: ${resolvedPath}`))
             failed++
@@ -665,10 +752,9 @@ export async function handlePluginInstallUnified({
             } else {
               console.log(styleText("cyan", `→ Cloning ${name} from ${url}...`))
 
-              const branchArg = ref ? ` --branch ${ref}` : ""
-              await execAsync(`git clone --depth 1${branchArg} "${url}" "${pluginDir}"`)
+              await runGitAsync(buildGitCloneArgs(url, pluginDir, ref))
 
-              const { stdout } = await execAsync("git rev-parse HEAD", { cwd: pluginDir })
+              const { stdout } = await runGitAsync(["rev-parse", "HEAD"], { cwd: pluginDir })
               const commit = stdout.trim()
               lockfile.plugins[name] = {
                 source: entry.source,
@@ -721,7 +807,11 @@ export async function handlePluginInstallUnified({
           )
           continue
         }
-        const pluginDir = path.join(PLUGINS_DIR, name)
+        const pluginDir = tryResolvePluginDir(name)
+        if (!pluginDir) {
+          console.log(styleText("red", `✗ Refusing to remove unsafe plugin name: ${name}`))
+          continue
+        }
         if (fs.existsSync(pluginDir)) {
           fs.rmSync(pluginDir, { recursive: true })
         }
@@ -791,7 +881,12 @@ export async function handlePluginInstallUnified({
     // Handle local symlinks and collect remote plugins to clone
     const remotePlugins = []
     for (const [name, entry] of entries) {
-      const pluginDir = path.join(PLUGINS_DIR, name)
+      const pluginDir = tryResolvePluginDir(name)
+      if (!pluginDir) {
+        console.log(styleText("red", `✗ ${name}: invalid plugin name in lockfile`))
+        failed++
+        continue
+      }
 
       if (fs.existsSync(pluginDir)) {
         console.log(styleText("yellow", `⚠ ${name}: directory exists, skipping`))
@@ -846,9 +941,11 @@ export async function handlePluginInstallUnified({
                 `→ ${name}: cloning ${entry.resolved}@${entry.commit.slice(0, 7)}...`,
               ),
             )
-            const branchArg = entry.ref ? ` --branch ${entry.ref}` : ""
-            await execAsync(`git clone --depth 1${branchArg} "${entry.resolved}" "${pluginDir}"`)
-            await execAsync(`git checkout ${entry.commit}`, { cwd: pluginDir })
+            await runGitAsync(buildGitCloneArgs(entry.resolved, pluginDir, entry.ref))
+            const safeCommit = validateGitCommit(entry.commit)
+            if (safeCommit !== "unknown" && safeCommit !== "local") {
+              await runGitAsync(["checkout", safeCommit], { cwd: pluginDir })
+            }
           }
           console.log(styleText("green", `✓ ${name} restored`))
           restoredPlugins.push({ name, pluginDir })
@@ -905,7 +1002,11 @@ export async function handlePluginInstallUnified({
         continue
       }
 
-      const pluginDir = path.join(PLUGINS_DIR, name)
+      const pluginDir = tryResolvePluginDir(name)
+      if (!pluginDir) {
+        console.log(styleText("red", `✗ ${name}: invalid plugin name`))
+        continue
+      }
       if (!fs.existsSync(pluginDir)) {
         console.log(
           styleText("yellow", `⚠ ${name} directory missing. Run 'npx quartz plugin install'.`),
@@ -955,14 +1056,14 @@ export async function handlePluginInstallUnified({
               console.log(styleText("gray", `✓ ${name} rebuilt (subdir: ${entry.subdir})`))
             }
           } else {
-            const fetchRef = entry.ref || ""
-            const resetTarget = entry.ref ? `origin/${entry.ref}` : "origin/HEAD"
-            await execAsync(`git fetch --depth 1 origin${fetchRef ? " " + fetchRef : ""}`, {
+            const safeRef = entry.ref ? validateGitRef(entry.ref) : undefined
+            const resetTarget = safeRef ? `origin/${safeRef}` : "origin/HEAD"
+            await runGitAsync(["fetch", "--depth", "1", "origin", ...(safeRef ? [safeRef] : [])], {
               cwd: pluginDir,
             })
-            await execAsync(`git reset --hard ${resetTarget}`, { cwd: pluginDir })
+            await runGitAsync(["reset", "--hard", resetTarget, "--"], { cwd: pluginDir })
 
-            const { stdout } = await execAsync("git rev-parse HEAD", { cwd: pluginDir })
+            const { stdout } = await runGitAsync(["rev-parse", "HEAD"], { cwd: pluginDir })
             const newCommit = stdout.trim()
             if (newCommit !== entry.commit) {
               entry.commit = newCommit
@@ -1021,7 +1122,12 @@ export async function handlePluginInstallUnified({
   // Handle local plugins and collect entries needing git operations
   const gitEntries = []
   for (const [name, entry] of entries) {
-    const pluginDir = path.join(PLUGINS_DIR, name)
+    const pluginDir = tryResolvePluginDir(name)
+    if (!pluginDir) {
+      console.log(styleText("red", `  ✗ ${name}: invalid plugin name in lockfile`))
+      failed++
+      continue
+    }
 
     if (entry.commit === "local") {
       try {
@@ -1091,9 +1197,12 @@ export async function handlePluginInstallUnified({
       try {
         if (action === "update") {
           console.log(styleText("cyan", `  → ${name}: updating to ${entry.commit.slice(0, 7)}...`))
-          const fetchRef = entry.ref ? ` ${entry.ref}` : ""
-          await execAsync(`git fetch --depth 1 origin${fetchRef}`, { cwd: pluginDir })
-          await execAsync(`git reset --hard ${entry.commit}`, { cwd: pluginDir })
+          const safeRef = entry.ref ? validateGitRef(entry.ref) : undefined
+          const safeCommit = validateGitCommit(entry.commit)
+          await runGitAsync(["fetch", "--depth", "1", "origin", ...(safeRef ? [safeRef] : [])], {
+            cwd: pluginDir,
+          })
+          await runGitAsync(["reset", "--hard", safeCommit, "--"], { cwd: pluginDir })
           pluginsToBuild.push({ name, pluginDir })
           installed++
         } else {
@@ -1108,11 +1217,11 @@ export async function handlePluginInstallUnified({
             })
           } else {
             console.log(styleText("cyan", `  → ${name}: cloning...`))
-            const branchArg = entry.ref ? ` --branch ${entry.ref}` : ""
-            await execAsync(`git clone --depth 1${branchArg} "${entry.resolved}" "${pluginDir}"`)
-            if (entry.commit !== "unknown") {
-              await execAsync(`git fetch --depth 1 origin ${entry.commit}`, { cwd: pluginDir })
-              await execAsync(`git checkout ${entry.commit}`, { cwd: pluginDir })
+            await runGitAsync(buildGitCloneArgs(entry.resolved, pluginDir, entry.ref))
+            const safeCommit = validateGitCommit(entry.commit)
+            if (safeCommit !== "unknown" && safeCommit !== "local") {
+              await runGitAsync(["fetch", "--depth", "1", "origin", safeCommit], { cwd: pluginDir })
+              await runGitAsync(["checkout", safeCommit], { cwd: pluginDir })
             }
           }
           console.log(styleText("green", `  ✓ ${name}@${entry.commit.slice(0, 7)}`))
@@ -1191,20 +1300,21 @@ export async function handlePluginAdd(
     try {
       const parsed = parseGitSource(source)
       if (parsed.npmPackage) {
-        const name = nameOverride ?? parsed.name
+        const safePkg = validateNpmPackageName(parsed.name)
+        const name = validatePluginName(nameOverride ?? safePkg)
         console.log(styleText("cyan", `→ Installing ${name} from npm...`))
-        execSync(`npm install ${parsed.name}`, { cwd: process.cwd(), stdio: "inherit" })
-        const configSource = nameOverride ? { repo: parsed.name, name: nameOverride } : parsed.name
-        const pluginDir = path.join(process.cwd(), "node_modules", ...parsed.name.split("/"))
-        addedPlugins.push({ name, pluginDir, source: parsed.name, configSource })
+        runNpmSync(["install", "--", safePkg], { cwd: process.cwd(), stdio: "inherit" })
+        const configSource = nameOverride ? { repo: safePkg, name } : safePkg
+        const pluginDir = path.join(process.cwd(), "node_modules", ...safePkg.split("/"))
+        addedPlugins.push({ name, pluginDir, source: safePkg, configSource })
         continue
       }
-      const name = nameOverride ?? parsed.name
+      const name = validatePluginName(nameOverride ?? parsed.name)
       const url = parsed.url
       const ref = parsed.ref
       const local = parsed.local
       const subdir = subdirOverride ?? parsed.subdir
-      const pluginDir = path.join(PLUGINS_DIR, name)
+      const pluginDir = resolvePluginDir(name)
 
       let configSource = undefined
       if (nameOverride || subdirOverride) {
@@ -1220,7 +1330,7 @@ export async function handlePluginAdd(
 
       if (local) {
         let resolvedPath = path.resolve(url)
-        if (subdir) resolvedPath = path.join(resolvedPath, subdir)
+        if (subdir) resolvedPath = resolveSubdirPath(resolvedPath, subdir)
         if (!fs.existsSync(resolvedPath)) {
           console.log(styleText("red", `✗ Local path does not exist: ${resolvedPath}`))
           continue
@@ -1272,10 +1382,9 @@ export async function handlePluginAdd(
           } else {
             console.log(styleText("cyan", `→ Adding ${name} from ${url}...`))
 
-            const branchArg = ref ? ` --branch ${ref}` : ""
-            await execAsync(`git clone --depth 1${branchArg} "${url}" "${pluginDir}"`)
+            await runGitAsync(buildGitCloneArgs(url, pluginDir, ref))
 
-            const { stdout } = await execAsync("git rev-parse HEAD", { cwd: pluginDir })
+            const { stdout } = await runGitAsync(["rev-parse", "HEAD"], { cwd: pluginDir })
             const commit = stdout.trim()
             lockfile.plugins[name] = {
               source,
@@ -1351,8 +1460,12 @@ export async function handlePluginRemove(names) {
   const resolvedNames = []
   for (const name of names) {
     const lockKey = resolveLockfileName(name, lockfile, pluginsJson)
+    const pluginDir = tryResolvePluginDir(lockKey)
+    if (!pluginDir) {
+      console.log(styleText("red", `✗ Refusing to remove invalid plugin name: ${name}`))
+      continue
+    }
     resolvedNames.push(lockKey)
-    const pluginDir = path.join(PLUGINS_DIR, lockKey)
 
     if (!lockfile.plugins[lockKey] && !fs.existsSync(pluginDir)) {
       console.log(styleText("yellow", `⚠ ${name} is not installed`))
@@ -1463,6 +1576,10 @@ export async function handlePluginConfig(name, options = {}) {
       return
     }
     const key = options.set.slice(0, eqIndex)
+    if (!key || FORBIDDEN_CONFIG_KEYS.has(key)) {
+      console.log(styleText("red", `✗ Invalid configuration key: ${key}`))
+      return
+    }
     let value = options.set.slice(eqIndex + 1)
 
     try {
@@ -1517,8 +1634,8 @@ export async function handlePluginList() {
   console.log()
 
   for (const [name, entry] of Object.entries(lockfile.plugins)) {
-    const pluginDir = path.join(PLUGINS_DIR, name)
-    const exists = fs.existsSync(pluginDir)
+    const pluginDir = tryResolvePluginDir(name)
+    const exists = pluginDir ? fs.existsSync(pluginDir) : false
     const overriddenName = nameOverrides.get(name)
     const displayLabel = overriddenName
       ? `${overriddenName} ${styleText("gray", `(dir: ${name})`)}`
@@ -1576,8 +1693,8 @@ export async function handlePluginStatus() {
   )
 
   const rows = Object.entries(lockfile.plugins).map(([name, entry]) => {
-    const pluginDir = path.join(PLUGINS_DIR, name)
-    const exists = fs.existsSync(pluginDir)
+    const pluginDir = tryResolvePluginDir(name)
+    const exists = pluginDir ? fs.existsSync(pluginDir) : false
     const displayName = nameOverrides.get(name) ?? name
     const sourceLabel = formatSource(entry.source)
     const commitLabel = entry.commit === "local" ? "local" : `@${entry.commit.slice(0, 7)}`
@@ -1655,8 +1772,17 @@ export async function handlePluginStatus() {
       })
     }
 
-    const lsRemoteRef = row.entry.ref ? `refs/heads/${row.entry.ref}` : "HEAD"
-    return execAsync(`git ls-remote "${row.entry.resolved}" ${lsRemoteRef}`)
+    let safeResolved
+    let lsRemoteRef
+    try {
+      safeResolved = validateGitHttpsUrl(row.entry.resolved)
+      lsRemoteRef = row.entry.ref ? `refs/heads/${validateGitRef(row.entry.ref)}` : "HEAD"
+    } catch {
+      const display = updateDisplay("failed")
+      updateLine(index, display.label, display.text)
+      return Promise.resolve({ index, status: "failed", name: row.displayName })
+    }
+    return runGitAsync(["ls-remote", "--", safeResolved, lsRemoteRef])
       .then(({ stdout }) => {
         const latestCommit = stdout.split("\t")[0].trim()
         const status = latestCommit === row.entry.commit ? "up_to_date" : "update_available"
@@ -1740,7 +1866,11 @@ export async function handlePluginPrune({ dryRun = false } = {}) {
 
   let removed = 0
   for (const name of orphans) {
-    const pluginDir = path.join(PLUGINS_DIR, name)
+    const pluginDir = tryResolvePluginDir(name)
+    if (!pluginDir) {
+      console.log(styleText("red", `✗ Refusing to prune invalid plugin name: ${name}`))
+      continue
+    }
 
     console.log(styleText("cyan", `→ Removing ${name}...`))
 

@@ -14,14 +14,13 @@ import { detectSlugCollisions, formatCollisionWarning } from "./util/slugCollisi
 import chokidar from "chokidar"
 import { ProcessedContent } from "./plugins/vfile"
 import { Argv, BuildCtx } from "./util/ctx"
-import { glob, toPosixPath } from "./util/glob"
+import { glob, matchesIgnorePatterns, toPosixPath } from "./util/glob"
 import { trace } from "./util/trace"
 import { options } from "./util/sourcemap"
 import { Mutex } from "async-mutex"
 import { getStaticResourcesFromPlugins } from "./plugins"
 import { randomIdNonSecure } from "./util/random"
 import { ChangeEvent } from "./plugins/types"
-import { minimatch } from "minimatch"
 
 function reportSlugCollisions(content: ProcessedContent[]): void {
   const collisions = detectSlugCollisions(content)
@@ -75,30 +74,34 @@ async function buildQuartz(argv: Argv, mut: Mutex, clientRefresh: () => void) {
   }
 
   const release = await mut.acquire()
-  perf.addEvent("clean")
-  await rm(output, { recursive: true, force: true })
-  console.log(`Cleaned output directory \`${output}\` in ${perf.timeSince("clean")}`)
+  let parsedFiles: ProcessedContent[]
+  try {
+    perf.addEvent("clean")
+    await rm(output, { recursive: true, force: true })
+    console.log(`Cleaned output directory \`${output}\` in ${perf.timeSince("clean")}`)
 
-  perf.addEvent("glob")
-  const allFiles = await glob("**/*.*", argv.directory, cfg.configuration.ignorePatterns)
-  const markdownPaths = allFiles.filter((fp) => fp.endsWith(".md")).sort()
-  console.log(
-    `Found ${markdownPaths.length} input files from \`${argv.directory}\` in ${perf.timeSince("glob")}`,
-  )
+    perf.addEvent("glob")
+    const allFiles = await glob("**/*.*", argv.directory, cfg.configuration.ignorePatterns)
+    const markdownPaths = allFiles.filter((fp) => fp.endsWith(".md")).sort()
+    console.log(
+      `Found ${markdownPaths.length} input files from \`${argv.directory}\` in ${perf.timeSince("glob")}`,
+    )
 
-  const filePaths = markdownPaths.map((fp) => joinSegments(argv.directory, fp) as FilePath)
-  ctx.allFiles = allFiles
-  ctx.allSlugs = allFiles.map((fp) => slugifyFilePath(fp as FilePath))
+    const filePaths = markdownPaths.map((fp) => joinSegments(argv.directory, fp) as FilePath)
+    ctx.allFiles = allFiles
+    ctx.allSlugs = allFiles.map((fp) => slugifyFilePath(fp as FilePath))
 
-  const parsedFiles = await parseMarkdown(ctx, filePaths)
-  reportSlugCollisions(parsedFiles)
-  const filteredContent = filterContent(ctx, parsedFiles)
+    parsedFiles = await parseMarkdown(ctx, filePaths)
+    const filteredContent = filterContent(ctx, parsedFiles)
+    reportSlugCollisions(filteredContent)
 
-  await emitContent(ctx, filteredContent)
-  console.log(
-    styleText("green", `Done processing ${markdownPaths.length} files in ${perf.timeSince()}`),
-  )
-  release()
+    await emitContent(ctx, filteredContent)
+    console.log(
+      styleText("green", `Done processing ${markdownPaths.length} files in ${perf.timeSince()}`),
+    )
+  } finally {
+    release()
+  }
 
   if (argv.watch) {
     ctx.incremental = true
@@ -135,21 +138,17 @@ async function startWatching(
     })
   }
 
-  const gitIgnoredMatcher = await isGitIgnored()
+  const gitIgnoredMatcher = await isGitIgnored({ cwd: argv.directory })
   const buildData: BuildData = {
     ctx,
     mut,
     contentMap,
     ignored: (fp) => {
       const pathStr = toPosixPath(fp.toString())
-      if (pathStr.startsWith(".git/")) return true
-      if (gitIgnoredMatcher(pathStr)) return true
-      for (const pattern of cfg.configuration.ignorePatterns) {
-        if (minimatch(pathStr, pattern)) {
-          return true
-        }
+      if (matchesIgnorePatterns(pathStr, cfg.configuration.ignorePatterns)) {
+        return true
       }
-
+      if (gitIgnoredMatcher(pathStr)) return true
       return false
     },
 
@@ -162,6 +161,11 @@ async function startWatching(
     persistent: true,
     cwd: argv.directory,
     ignoreInitial: true,
+    ignored: (watchedPath) => {
+      const rel = toPosixPath(path.relative(argv.directory, watchedPath))
+      if (!rel || rel === "." || rel.startsWith("..")) return false
+      return buildData.ignored(rel)
+    },
   })
 
   const changes: ChangeEvent[] = []
@@ -207,7 +211,6 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
   const buildId = randomIdNonSecure()
   ctx.buildId = buildId
   buildData.lastBuildMs = new Date().getTime()
-  const numChangesInBuild = changes.length
   const release = await mut.acquire()
   try {
     // if there's another build after us, release and let them do it
@@ -219,8 +222,9 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
     perf.addEvent("rebuild")
     console.log(styleText("yellow", "Detected change, rebuilding..."))
 
-    // update changesSinceLastBuild
-    for (const change of changes) {
+    // snapshot and drain pending changes inside the mutex
+    const pendingChanges = changes.splice(0)
+    for (const change of pendingChanges) {
       changesSinceLastBuild[change.path] = change.type
     }
 
@@ -245,17 +249,8 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       })
     }
 
-    // update state using changesSinceLastBuild
-    // we do this weird play of add => compute change events => remove
-    // so that partialEmitters can do appropriate cleanup based on the content of deleted files
+    // Add newly created non-markdown files before building changeEvents
     for (const [file, change] of Object.entries(changesSinceLastBuild)) {
-      if (change === "delete") {
-        // universal delete case
-        contentMap.delete(file as FilePath)
-      }
-
-      // manually track non-markdown files as processed files only
-      // contains markdown files
       if (change === "add" && path.extname(file) !== ".md") {
         contentMap.set(file as FilePath, {
           type: "other",
@@ -263,6 +258,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       }
     }
 
+    // Compute change events BEFORE removing deleted entries so partialEmitters receive file metadata
     const changeEvents: ChangeEvent[] = Object.entries(changesSinceLastBuild).map(([fp, type]) => {
       const path = fp as FilePath
       const processedContent = contentMap.get(path)
@@ -281,6 +277,12 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       }
     })
 
+    for (const [file, change] of Object.entries(changesSinceLastBuild)) {
+      if (change === "delete") {
+        contentMap.delete(file as FilePath)
+      }
+    }
+
     // update allFiles and then allSlugs with the consistent view of content map
     ctx.allFiles = Array.from(contentMap.keys())
     ctx.allSlugs = ctx.allFiles.map((fp) => slugifyFilePath(fp as FilePath))
@@ -288,8 +290,8 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
     const markdownContent = Array.from(contentMap.values())
       .filter((file) => file.type === "markdown")
       .map((file) => file.content)
-    reportSlugCollisions(markdownContent)
-    let processedFiles = filterContent(ctx, markdownContent)
+    const processedFiles = filterContent(ctx, markdownContent)
+    reportSlugCollisions(processedFiles)
 
     let emittedFiles = 0
 
@@ -353,7 +355,9 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       `Emitted ${emittedFiles} files to \`${argv.output}\` in ${perf.timeSince("rebuild")}`,
     )
     console.log(styleText("green", `Done rebuilding in ${perf.timeSince()}`))
-    changes.splice(0, numChangesInBuild)
+    for (const key of Object.keys(changesSinceLastBuild)) {
+      delete changesSinceLastBuild[key as FilePath]
+    }
     clientRefresh()
   } finally {
     release()

@@ -25,6 +25,7 @@ import {
   slugTag,
   slugifyFilePath,
   capitalize,
+  escapeHTML,
 } from "@quartz-community/utils";
 import type { FilePath, FullSlug } from "@quartz-community/utils";
 // @ts-expect-error -- inline script import
@@ -102,9 +103,17 @@ const calloutMapping = {
 } as const;
 
 function canonicalizeCallout(calloutName: string): keyof typeof calloutMapping {
-  const normalizedCallout = calloutName.toLowerCase() as keyof typeof calloutMapping;
+  const normalizedCallout = calloutName.toLowerCase();
   // if callout is not recognized, make it a custom one
-  return calloutMapping[normalizedCallout] ?? calloutName;
+  return Object.hasOwn(calloutMapping, normalizedCallout)
+    ? calloutMapping[normalizedCallout as keyof typeof calloutMapping]
+    : (calloutName as keyof typeof calloutMapping);
+}
+
+const DANGEROUS_URL_SCHEME_REGEX = /^[\u0000-\u0020]*(?:javascript|vbscript|data):/i;
+
+export function isSafeUrl(url: string): boolean {
+  return !DANGEROUS_URL_SCHEME_REGEX.test(url);
 }
 
 export const externalLinkRegex = /^https?:\/\//i;
@@ -116,19 +125,68 @@ export const externalLinkRegex = /^https?:\/\//i;
 // (\\?\|[^\[\]\#]+)? -> optional escape \ then | then zero or more non-special characters (alias)
 // Deprecated: retained for backwards compatibility only; parsing now uses remark-obsidian.
 export const wikilinkRegex = new RegExp(
-  /!?\[\[([^[]\]#|\\]+)?(#+[^[]\]#|\\]+)?(\\?\|[^[]\]#]*)?\]\]/g,
+  /!?\[\[([^\[\]#|\\]+)?(#+[^\[\]#|\\]+)?(\\?\|[^\[\]#]*)?\]\]/g,
 );
 // from https://github.com/escwxyz/remark-obsidian-callout/blob/main/src/index.ts
-const calloutRegex = new RegExp(/^\[!([\w-]+)\|?(.+?)?\]([+-]?)/);
-const calloutLineRegex = new RegExp(/^> *\[!\w+\|?.*?\][+-]?.*$/gm);
+const calloutRegex = /^\[!([\w-]+)(?:\|([^\]]+))?\]([+-]?)/;
+const calloutLineRegex = /^> *\[![\w-]+(?:\|[^\]]*)?\][+-]?.*$/gm;
 // (?<=^| )             -> a lookbehind assertion, tag should start be separated by a space or be the start of the line
 // #(...)               -> capturing group, tag itself must start with #
 // (?:[-_\p{L}\d\p{Z}])+       -> non-capturing group, non-empty string of (Unicode-aware) alpha-numeric characters and symbols, hyphens and/or underscores
 // (?:\/[-_\p{L}\d\p{Z}]+)*)   -> non-capturing group, matches an arbitrary number of tag strings separated by "/"
-const videoExtensionRegex = new RegExp(/\.(mp4|webm|ogg|avi|mov|flv|wmv|mkv|mpg|mpeg|3gp|m4v)$/);
-const wikilinkImageEmbedRegex = new RegExp(
-  /^(?<alt>(?!^\d*x?\d*$).*?)?(\|?\s*?(?<width>\d+)(x(?<height>\d+))?)?$/,
-);
+const videoExtensionRegex = /\.(mp4|webm|ogg|avi|mov|flv|wmv|mkv|mpg|mpeg|3gp|m4v)$/;
+const pureImageSizeRegex = /^(\d+)(?:x(\d+))?$/;
+
+export function parseWikilinkImageAlias(rawAlias: string): {
+  alt: string;
+  width: string;
+  height: string;
+} {
+  const trimmed = rawAlias.trim();
+  if (trimmed.length === 0) {
+    return { alt: "", width: "auto", height: "auto" };
+  }
+
+  const pureMatch = pureImageSizeRegex.exec(trimmed);
+  if (pureMatch) {
+    return {
+      alt: "",
+      width: pureMatch[1] ?? "auto",
+      height: pureMatch[2] ?? "auto",
+    };
+  }
+
+  const pipeIdx = trimmed.lastIndexOf("|");
+  if (pipeIdx !== -1) {
+    const afterPipe = trimmed.slice(pipeIdx + 1).trim();
+    const sizeMatch = pureImageSizeRegex.exec(afterPipe);
+    if (sizeMatch) {
+      return {
+        alt: trimmed.slice(0, pipeIdx).trimEnd(),
+        width: sizeMatch[1] ?? "auto",
+        height: sizeMatch[2] ?? "auto",
+      };
+    }
+  }
+
+  let i = trimmed.length;
+  while (i > 0 && !/\s/.test(trimmed[i - 1]!)) {
+    i--;
+  }
+  if (i > 0) {
+    const tail = trimmed.slice(i);
+    const tailMatch = pureImageSizeRegex.exec(tail);
+    if (tailMatch && tailMatch[2]) {
+      return {
+        alt: trimmed.slice(0, i).trimEnd(),
+        width: tailMatch[1] ?? "auto",
+        height: tailMatch[2],
+      };
+    }
+  }
+
+  return { alt: trimmed, width: "auto", height: "auto" };
+}
 
 type WikilinkNode = Node & {
   type: "wikilink";
@@ -230,11 +288,13 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
                 if (wikilinkNode.embedded) {
                   const ext: string = path.extname(fp).toLowerCase();
                   const url = slugifyFilePath(fp as FilePath);
-                  if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"].includes(ext)) {
-                    const match = wikilinkImageEmbedRegex.exec(alias ?? "");
-                    const alt = match?.groups?.alt ?? "";
-                    const width = match?.groups?.width ?? "auto";
-                    const height = match?.groups?.height ?? "auto";
+                  if (!isSafeUrl(fp) || !isSafeUrl(url)) {
+                    replacement = {
+                      type: "text",
+                      value: alias ?? fp,
+                    };
+                  } else if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"].includes(ext)) {
+                    const { alt, width, height } = parseWikilinkImageAlias(alias ?? "");
                     const imageNode: Image = {
                       type: "image",
                       url,
@@ -249,30 +309,62 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
                     };
                     replacement = imageNode;
                   } else if (ext === ".svg") {
-                    const match = wikilinkImageEmbedRegex.exec(alias ?? "");
-                    const alt = match?.groups?.alt ?? "";
-                    const width = match?.groups?.width ?? "auto";
-                    const height = match?.groups?.height ?? "auto";
+                    const { alt, width, height } = parseWikilinkImageAlias(alias ?? "");
                     replacement = {
-                      type: "html",
-                      value: `<object data="${url}" type="image/svg+xml" width="${width}" height="${height}" aria-label="${alt}"></object>`,
+                      type: "emphasis",
+                      data: {
+                        hName: "object",
+                        hProperties: {
+                          data: url,
+                          type: "image/svg+xml",
+                          width,
+                          height,
+                          "aria-label": alt,
+                        },
+                        hChildren: [],
+                      },
+                      children: [],
                     };
                   } else if ([".mp4", ".webm", ".ogv", ".mov", ".mkv"].includes(ext)) {
                     replacement = {
-                      type: "html",
-                      value: `<video src="${url}" controls></video>`,
+                      type: "emphasis",
+                      data: {
+                        hName: "video",
+                        hProperties: {
+                          src: url,
+                          controls: true,
+                        },
+                        hChildren: [],
+                      },
+                      children: [],
                     };
                   } else if (
                     [".mp3", ".webm", ".wav", ".m4a", ".ogg", ".3gp", ".flac"].includes(ext)
                   ) {
                     replacement = {
-                      type: "html",
-                      value: `<audio src="${url}" controls></audio>`,
+                      type: "emphasis",
+                      data: {
+                        hName: "audio",
+                        hProperties: {
+                          src: url,
+                          controls: true,
+                        },
+                        hChildren: [],
+                      },
+                      children: [],
                     };
                   } else if ([".pdf"].includes(ext)) {
                     replacement = {
-                      type: "html",
-                      value: `<iframe src="${url}" class="pdf"></iframe>`,
+                      type: "emphasis",
+                      data: {
+                        hName: "iframe",
+                        hProperties: {
+                          src: url,
+                          className: ["pdf"],
+                        },
+                        hChildren: [],
+                      },
+                      children: [],
                     };
                   } else {
                     // For page transclusions (e.g. ![[file.canvas]]), strip the file extension
@@ -280,14 +372,20 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
                     // rather than the raw source file path.
                     const transcludeUrl = slugifyFilePath(fp as FilePath, true);
                     const block = anchor ? `#${anchor}` : "";
+                    const escapedTranscludeUrl = escapeHTML(transcludeUrl);
+                    const escapedBlock = escapeHTML(block);
+                    const escapedAlias = escapeHTML(alias ?? "");
                     replacement = {
                       type: "html",
                       data: { hProperties: { transclude: true } },
-                      value: `<blockquote class="transclude" data-url="${transcludeUrl}" data-block="${block}" data-embed-alias="${alias ?? ""}"><a href="${
-                        transcludeUrl + block
-                      }" class="transclude-inner">Transclude of ${transcludeUrl}${block}</a></blockquote>`,
+                      value: `<blockquote class="transclude" data-url="${escapedTranscludeUrl}" data-block="${escapedBlock}" data-embed-alias="${escapedAlias}"><a href="${escapedTranscludeUrl}${escapedBlock}" class="transclude-inner">Transclude of ${escapedTranscludeUrl}${escapedBlock}</a></blockquote>`,
                     };
                   }
+                } else if (!isSafeUrl(fp)) {
+                  replacement = {
+                    type: "text",
+                    value: alias ?? fp,
+                  };
                 } else if (fp.match(externalLinkRegex)) {
                   const linkNode: Link = {
                     type: "link",
@@ -299,8 +397,14 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
                   const exists = isResolvableWikilink(fp, ctx.allSlugs as FullSlug[] | undefined);
                   if (!exists) {
                     replacement = {
-                      type: "html",
-                      value: `<a class="internal broken">${alias ?? fp}</a>`,
+                      type: "emphasis",
+                      data: {
+                        hName: "a",
+                        hProperties: {
+                          className: ["internal", "broken"],
+                        },
+                      },
+                      children: [{ type: "text", value: alias ?? fp }],
                     };
                   } else {
                     const anchorPart = anchor ? `#${anchor}` : "";
@@ -336,8 +440,14 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
                 const highlightNode = node as HighlightNode;
                 const text = highlightNode.children?.map(getLiteralValue).join("") ?? "";
                 parent.children[index] = {
-                  type: "html",
-                  value: `<span class="text-highlight">${text}</span>`,
+                  type: "emphasis",
+                  data: {
+                    hName: "span",
+                    hProperties: {
+                      className: ["text-highlight"],
+                    },
+                  },
+                  children: [{ type: "text", value: text }],
                 };
                 return SKIP;
               },
@@ -398,11 +508,16 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
                       return fullMatch;
                     }
 
+                    const escapedAlias = escapeHTML(alias);
+                    if (!isSafeUrl(fp)) {
+                      return escapedAlias;
+                    }
+
                     const anchorPart = anchor ? `#${anchor}` : "";
                     if (fp.match(externalLinkRegex)) {
-                      return `<a href="${fp}">${alias}</a>`;
+                      return `<a href="${escapeHTML(fp)}">${escapedAlias}</a>`;
                     }
-                    return `<a href="${fp}${anchorPart}">${alias}</a>`;
+                    return `<a href="${escapeHTML(fp + anchorPart)}">${escapedAlias}</a>`;
                   },
                 );
               }
@@ -410,7 +525,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
               if (opts.highlight) {
                 node.value = node.value.replace(
                   /==((?!=).+?)==/g,
-                  `<span class="text-highlight">$1</span>`,
+                  (_match, text: string) => `<span class="text-highlight">${escapeHTML(text)}</span>`,
                 );
               }
 
@@ -420,7 +535,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
                   (_match, tag: string) => {
                     if (/^[\d/]+$/.test(tag)) return `#${tag}`;
                     const slug = slugTag(tag);
-                    return `<a href="${base}/tags/${slug}" class="tag-link">${slug}</a>`;
+                    return `<a href="${escapeHTML(base)}/tags/${escapeHTML(slug)}" class="tag-link">${escapeHTML(slug)}</a>`;
                   },
                 );
               }
@@ -434,9 +549,25 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<
           return (tree: Root, _file) => {
             visit(tree, "image", (node, index, parent) => {
               if (parent && index !== undefined && videoExtensionRegex.test(node.url)) {
-                const newNode: Html = {
-                  type: "html",
-                  value: `<video controls src="${node.url}"></video>`,
+                if (!isSafeUrl(node.url)) {
+                  parent.children.splice(index, 1, {
+                    type: "text",
+                    value: node.alt ?? "",
+                  });
+                  return SKIP;
+                }
+
+                const newNode: PhrasingContent = {
+                  type: "emphasis",
+                  data: {
+                    hName: "video",
+                    hProperties: {
+                      controls: true,
+                      src: node.url,
+                    },
+                    hChildren: [],
+                  },
+                  children: [],
                 };
 
                 parent.children.splice(index, 1, newNode);

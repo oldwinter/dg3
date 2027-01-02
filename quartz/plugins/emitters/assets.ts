@@ -5,6 +5,30 @@ import fs from "fs"
 import { glob } from "../../util/glob"
 import { Argv, BuildCtx } from "../../util/ctx"
 import { QuartzConfig } from "../../cfg"
+import { resolveSafeOutputPath } from "./helpers"
+
+async function resolveSafeSourcePath(sourceDir: string, relPath: string): Promise<string> {
+  if (relPath.includes("\0")) {
+    throw new Error(`Refusing to read path containing NUL byte: ${relPath}`)
+  }
+  const sourceRoot = await fs.promises.realpath(sourceDir)
+  const candidate = path.resolve(sourceRoot, relPath)
+  const candidateRel = path.relative(sourceRoot, candidate)
+  if (
+    !candidateRel ||
+    candidateRel === "." ||
+    candidateRel.startsWith("..") ||
+    path.isAbsolute(candidateRel)
+  ) {
+    throw new Error(`Refusing to read asset outside source directory "${sourceDir}": ${relPath}`)
+  }
+  const realCandidate = await fs.promises.realpath(candidate)
+  const realRel = path.relative(sourceRoot, realCandidate)
+  if (!realRel || realRel === "." || realRel.startsWith("..") || path.isAbsolute(realRel)) {
+    throw new Error(`Refusing to follow symlink escaping "${sourceDir}": ${relPath}`)
+  }
+  return realCandidate
+}
 
 function getPageTypeExtensions(ctx: BuildCtx): Set<string> {
   const extensions = new Set<string>()
@@ -28,15 +52,16 @@ const filesToCopy = async (argv: Argv, cfg: QuartzConfig, excludeExtensions: Set
 }
 
 const copyFile = async (argv: Argv, fp: FilePath) => {
-  const src = joinSegments(argv.directory, fp) as FilePath
+  const src = await resolveSafeSourcePath(argv.directory, fp)
 
   const name = slugifyFilePath(fp)
+  const resolvedDest = resolveSafeOutputPath(argv.output, name)
   const dest = joinSegments(argv.output, name) as FilePath
 
-  const dir = path.dirname(dest) as FilePath
+  const dir = path.dirname(resolvedDest)
   await fs.promises.mkdir(dir, { recursive: true })
 
-  await fs.promises.copyFile(src, dest)
+  await fs.promises.copyFile(src, resolvedDest)
   return dest
 }
 
@@ -60,8 +85,8 @@ export const Assets: QuartzEmitterPlugin = () => {
           yield copyFile(ctx.argv, changeEvent.path)
         } else if (changeEvent.type === "delete") {
           const name = slugifyFilePath(changeEvent.path)
-          const dest = joinSegments(ctx.argv.output, name) as FilePath
-          await fs.promises.unlink(dest)
+          const resolvedDest = resolveSafeOutputPath(ctx.argv.output, name)
+          await fs.promises.rm(resolvedDest, { force: true })
         }
       }
     },

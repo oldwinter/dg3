@@ -25,7 +25,10 @@ export function registerCondition(name: string, predicate: ConditionPredicate): 
 }
 
 export function getCondition(name: string): ConditionPredicate | undefined {
-  return customConditions.get(name) ?? builtinConditions[name]
+  return (
+    customConditions.get(name) ??
+    (Object.hasOwn(builtinConditions, name) ? builtinConditions[name] : undefined)
+  )
 }
 
 export function getAllConditionNames(): string[] {

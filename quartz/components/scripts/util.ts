@@ -42,5 +42,18 @@ export async function fetchCanonical(url: URL): Promise<Response> {
   // to allow the caller to read it if it's was not a redirect
   const text = await res.clone().text()
   const [_, redirect] = text.match(canonicalRegex) ?? []
-  return redirect ? fetch(`${new URL(redirect, url)}`) : res
+  if (redirect) {
+    try {
+      const target = new URL(redirect, url)
+      if (
+        target.origin === url.origin &&
+        (target.protocol === "http:" || target.protocol === "https:")
+      ) {
+        return fetch(`${target}`)
+      }
+    } catch {
+      return res
+    }
+  }
+  return res
 }
