@@ -1,7 +1,7 @@
 import default2 from 'path';
 import default3 from 'process';
 import { fileURLToPath } from 'url';
-import { pathToRoot, slugifyFilePath, slugTag, capitalize } from '@quartz-community/utils';
+import { pathToRoot, slugifyFilePath, escapeHTML, slugTag, capitalize } from '@quartz-community/utils';
 
 var __defProp = Object.defineProperty;
 var __export = (target, all7) => {
@@ -23931,7 +23931,7 @@ var callout_inline_default = 'function n(){let t=this.parentElement;t.classList.
 var checkbox_inline_default = 'function c(e){return e.document.body.dataset.slug}var d=e=>`${c(window)}-checkbox-${e}`,l=()=>{document.querySelectorAll("input.checkbox-toggle").forEach((t,s)=>{let n=d(s),o=u=>{let r=u.target?.checked?"true":"false";localStorage.setItem(n,r)};t.addEventListener("change",o),window.addCleanup(()=>t.removeEventListener("change",o)),localStorage.getItem(n)==="true"&&(t.checked=!0)})};document.addEventListener("nav",l);document.addEventListener("render",l);\n';
 
 // src/scripts/mermaid.inline.ts
-var mermaid_inline_default = 'var C=Object.defineProperty;var b=(s,e,t)=>e in s?C(s,e,{enumerable:!0,configurable:!0,writable:!0,value:t}):s[e]=t;var c=(s,e,t)=>b(s,typeof e!="symbol"?e+"":e,t);function y(s,e){if(!s)return;function t(o){o.target===this&&(o.preventDefault(),o.stopPropagation(),e())}function n(o){o.key.startsWith("Esc")&&(o.preventDefault(),e())}s?.addEventListener("click",t),window.addCleanup(()=>s?.removeEventListener("click",t)),document.addEventListener("keydown",n),window.addCleanup(()=>document.removeEventListener("keydown",n))}function L(s){for(;s.firstChild;)s.removeChild(s.firstChild)}var v=class{constructor(e,t){c(this,"container",e);c(this,"content",t);c(this,"isDragging",!1);c(this,"startPan",{x:0,y:0});c(this,"currentPan",{x:0,y:0});c(this,"scale",1);c(this,"MIN_SCALE",.5);c(this,"MAX_SCALE",3);c(this,"cleanups",[]);this.setupEventListeners(),this.setupNavigationControls(),this.resetTransform()}setupEventListeners(){let e=this.onMouseDown.bind(this),t=this.onMouseMove.bind(this),n=this.onMouseUp.bind(this),o=this.onTouchStart.bind(this),r=this.onTouchMove.bind(this),a=this.onTouchEnd.bind(this),i=this.resetTransform.bind(this);this.container.addEventListener("mousedown",e),document.addEventListener("mousemove",t),document.addEventListener("mouseup",n),this.container.addEventListener("touchstart",o,{passive:!1}),document.addEventListener("touchmove",r,{passive:!1}),document.addEventListener("touchend",a),window.addEventListener("resize",i),this.cleanups.push(()=>this.container.removeEventListener("mousedown",e),()=>document.removeEventListener("mousemove",t),()=>document.removeEventListener("mouseup",n),()=>this.container.removeEventListener("touchstart",o),()=>document.removeEventListener("touchmove",r),()=>document.removeEventListener("touchend",a),()=>window.removeEventListener("resize",i))}cleanup(){for(let e of this.cleanups)e()}setupNavigationControls(){let e=document.createElement("div");e.className="mermaid-controls";let t=this.createButton("+",()=>this.zoom(.1)),n=this.createButton("-",()=>this.zoom(-.1)),o=this.createButton("Reset",()=>this.resetTransform());e.appendChild(n),e.appendChild(o),e.appendChild(t),this.container.appendChild(e)}createButton(e,t){let n=document.createElement("button");return n.textContent=e,n.className="mermaid-control-button",n.addEventListener("click",t),window.addCleanup(()=>n.removeEventListener("click",t)),n}onMouseDown(e){e.button===0&&(this.isDragging=!0,this.startPan={x:e.clientX-this.currentPan.x,y:e.clientY-this.currentPan.y},this.container.style.cursor="grabbing")}onMouseMove(e){this.isDragging&&(e.preventDefault(),this.currentPan={x:e.clientX-this.startPan.x,y:e.clientY-this.startPan.y},this.updateTransform())}onMouseUp(){this.isDragging=!1,this.container.style.cursor="grab"}onTouchStart(e){if(e.touches.length!==1)return;this.isDragging=!0;let t=e.touches[0];this.startPan={x:t.clientX-this.currentPan.x,y:t.clientY-this.currentPan.y}}onTouchMove(e){if(!this.isDragging||e.touches.length!==1)return;e.preventDefault();let t=e.touches[0];this.currentPan={x:t.clientX-this.startPan.x,y:t.clientY-this.startPan.y},this.updateTransform()}onTouchEnd(){this.isDragging=!1}zoom(e){let t=Math.min(Math.max(this.scale+e,this.MIN_SCALE),this.MAX_SCALE),n=this.content.getBoundingClientRect(),o=n.width/2,r=n.height/2,a=t-this.scale;this.currentPan.x-=o*a,this.currentPan.y-=r*a,this.scale=t,this.updateTransform()}updateTransform(){this.content.style.transform=`translate(${this.currentPan.x}px, ${this.currentPan.y}px) scale(${this.scale})`}resetTransform(){let t=this.content.querySelector("svg").getBoundingClientRect(),n=t.width/this.scale,o=t.height/this.scale;this.scale=1,this.currentPan={x:(this.container.clientWidth-n)/2,y:(this.container.clientHeight-o)/2},this.updateTransform()}},H=["--secondary","--tertiary","--gray","--light","--lightgray","--highlight","--dark","--darkgray","--codeFont"],p;async function M(){let e=document.querySelector(".center").querySelectorAll("code.mermaid");if(e.length===0)return;p||(p=await import("https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.4.0/mermaid.esm.min.mjs"));let t=p.default,n=new WeakMap;for(let r of e)n.set(r,r.innerText);async function o(){for(let i of e){i.removeAttribute("data-processed");let d=n.get(i);d&&(i.innerHTML=d)}let r=H.reduce((i,d)=>(i[d]=window.getComputedStyle(document.documentElement).getPropertyValue(d),i),{}),a=document.documentElement.getAttribute("saved-theme")==="dark";t.initialize({startOnLoad:!1,securityLevel:"loose",theme:a?"dark":"base",themeVariables:{fontFamily:r["--codeFont"],primaryColor:r["--light"],primaryTextColor:r["--darkgray"],primaryBorderColor:r["--tertiary"],lineColor:r["--darkgray"],secondaryColor:r["--secondary"],tertiaryColor:r["--tertiary"],clusterBkg:r["--light"],edgeLabelBackground:r["--highlight"]}}),await t.run({nodes:e})}await o(),document.addEventListener("themechange",o),window.addCleanup(()=>document.removeEventListener("themechange",o));for(let r=0;r<e.length;r++){let a=e[r],i=a.parentElement,d=i.querySelector(".clipboard-button"),u=i.querySelector(".expand-button"),g=window.getComputedStyle(d),w=d.offsetWidth+parseFloat(g.marginLeft||"0")+parseFloat(g.marginRight||"0");u.style.right=`calc(${w}px + 0.3rem)`,i.prepend(u);let l=i.querySelector("#mermaid-container");if(!l)return;let h=null,E=()=>{let f=l.querySelector("#mermaid-space"),m=l.querySelector(".mermaid-content");if(!m)return;L(m);let x=a.querySelector("svg").cloneNode(!0);m.appendChild(x),l.classList.add("active"),f.style.cursor="grab",h=new v(f,m)},T=()=>{l.classList.remove("active"),h?.cleanup(),h=null};u.addEventListener("click",E),y(l,T),window.addCleanup(()=>{h?.cleanup(),u.removeEventListener("click",E)})}}document.addEventListener("nav",M);document.addEventListener("render",M);\n';
+var mermaid_inline_default = 'var x=Object.defineProperty;var b=(s,t,e)=>t in s?x(s,t,{enumerable:!0,configurable:!0,writable:!0,value:e}):s[t]=e;var c=(s,t,e)=>b(s,typeof t!="symbol"?t+"":t,e);function y(s,t){if(!s)return;function e(o){o.target===this&&(o.preventDefault(),o.stopPropagation(),t())}function n(o){o.key.startsWith("Esc")&&(o.preventDefault(),t())}s?.addEventListener("click",e),window.addCleanup(()=>s?.removeEventListener("click",e)),document.addEventListener("keydown",n),window.addCleanup(()=>document.removeEventListener("keydown",n))}function L(s){for(;s.firstChild;)s.removeChild(s.firstChild)}var v=class{constructor(t,e){c(this,"container",t);c(this,"content",e);c(this,"isDragging",!1);c(this,"startPan",{x:0,y:0});c(this,"currentPan",{x:0,y:0});c(this,"scale",1);c(this,"MIN_SCALE",.5);c(this,"MAX_SCALE",3);c(this,"cleanups",[]);this.setupEventListeners(),this.setupNavigationControls(),this.resetTransform()}setupEventListeners(){let t=this.onMouseDown.bind(this),e=this.onMouseMove.bind(this),n=this.onMouseUp.bind(this),o=this.onTouchStart.bind(this),r=this.onTouchMove.bind(this),a=this.onTouchEnd.bind(this),i=this.resetTransform.bind(this);this.container.addEventListener("mousedown",t),document.addEventListener("mousemove",e),document.addEventListener("mouseup",n),this.container.addEventListener("touchstart",o,{passive:!1}),document.addEventListener("touchmove",r,{passive:!1}),document.addEventListener("touchend",a),window.addEventListener("resize",i),this.cleanups.push(()=>this.container.removeEventListener("mousedown",t),()=>document.removeEventListener("mousemove",e),()=>document.removeEventListener("mouseup",n),()=>this.container.removeEventListener("touchstart",o),()=>document.removeEventListener("touchmove",r),()=>document.removeEventListener("touchend",a),()=>window.removeEventListener("resize",i))}cleanup(){for(let t of this.cleanups)t()}setupNavigationControls(){let t=document.createElement("div");t.className="mermaid-controls";let e=this.createButton("+",()=>this.zoom(.1)),n=this.createButton("-",()=>this.zoom(-.1)),o=this.createButton("Reset",()=>this.resetTransform());t.appendChild(n),t.appendChild(o),t.appendChild(e),this.container.appendChild(t)}createButton(t,e){let n=document.createElement("button");return n.textContent=t,n.className="mermaid-control-button",n.addEventListener("click",e),window.addCleanup(()=>n.removeEventListener("click",e)),n}onMouseDown(t){t.button===0&&(this.isDragging=!0,this.startPan={x:t.clientX-this.currentPan.x,y:t.clientY-this.currentPan.y},this.container.style.cursor="grabbing")}onMouseMove(t){this.isDragging&&(t.preventDefault(),this.currentPan={x:t.clientX-this.startPan.x,y:t.clientY-this.startPan.y},this.updateTransform())}onMouseUp(){this.isDragging=!1,this.container.style.cursor="grab"}onTouchStart(t){if(t.touches.length!==1)return;this.isDragging=!0;let e=t.touches[0];this.startPan={x:e.clientX-this.currentPan.x,y:e.clientY-this.currentPan.y}}onTouchMove(t){if(!this.isDragging||t.touches.length!==1)return;t.preventDefault();let e=t.touches[0];this.currentPan={x:e.clientX-this.startPan.x,y:e.clientY-this.startPan.y},this.updateTransform()}onTouchEnd(){this.isDragging=!1}zoom(t){let e=Math.min(Math.max(this.scale+t,this.MIN_SCALE),this.MAX_SCALE),n=this.content.getBoundingClientRect(),o=n.width/2,r=n.height/2,a=e-this.scale;this.currentPan.x-=o*a,this.currentPan.y-=r*a,this.scale=e,this.updateTransform()}updateTransform(){this.content.style.transform=`translate(${this.currentPan.x}px, ${this.currentPan.y}px) scale(${this.scale})`}resetTransform(){let e=this.content.querySelector("svg").getBoundingClientRect(),n=e.width/this.scale,o=e.height/this.scale;this.scale=1,this.currentPan={x:(this.container.clientWidth-n)/2,y:(this.container.clientHeight-o)/2},this.updateTransform()}},H=["--secondary","--tertiary","--gray","--light","--lightgray","--highlight","--dark","--darkgray","--codeFont"],p;async function M(){let t=document.querySelector(".center").querySelectorAll("code.mermaid");if(t.length===0)return;p||(p=await import("https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.4.0/mermaid.esm.min.mjs"));let e=p.default,n=new WeakMap;for(let r of t)n.set(r,r.textContent??"");async function o(){for(let i of t){i.removeAttribute("data-processed");let d=n.get(i);d&&(i.textContent=d)}let r=H.reduce((i,d)=>(i[d]=window.getComputedStyle(document.documentElement).getPropertyValue(d),i),{}),a=document.documentElement.getAttribute("saved-theme")==="dark";e.initialize({startOnLoad:!1,securityLevel:"strict",theme:a?"dark":"base",themeVariables:{fontFamily:r["--codeFont"],primaryColor:r["--light"],primaryTextColor:r["--darkgray"],primaryBorderColor:r["--tertiary"],lineColor:r["--darkgray"],secondaryColor:r["--secondary"],tertiaryColor:r["--tertiary"],clusterBkg:r["--light"],edgeLabelBackground:r["--highlight"]}}),await e.run({nodes:t})}await o(),document.addEventListener("themechange",o),window.addCleanup(()=>document.removeEventListener("themechange",o));for(let r=0;r<t.length;r++){let a=t[r],i=a.parentElement,d=i.querySelector(".clipboard-button"),u=i.querySelector(".expand-button"),g=window.getComputedStyle(d),w=d.offsetWidth+parseFloat(g.marginLeft||"0")+parseFloat(g.marginRight||"0");u.style.right=`calc(${w}px + 0.3rem)`,i.prepend(u);let l=i.querySelector("#mermaid-container");if(!l)return;let h=null,E=()=>{let f=l.querySelector("#mermaid-space"),m=l.querySelector(".mermaid-content");if(!m)return;L(m);let C=a.querySelector("svg").cloneNode(!0);m.appendChild(C),l.classList.add("active"),f.style.cursor="grab",h=new v(f,m)},T=()=>{l.classList.remove("active"),h?.cleanup(),h=null};u.addEventListener("click",E),y(l,T),window.addCleanup(()=>{h?.cleanup(),u.removeEventListener("click",E)})}}document.addEventListener("nav",M);document.addEventListener("render",M);\n';
 
 // src/styles/mermaid.inline.scss
 var mermaid_inline_default2 = ".expand-button {\n  position: absolute;\n  display: flex;\n  float: right;\n  padding: 0.4rem;\n  margin: 0.3rem;\n  right: 0;\n  color: var(--gray);\n  border-color: var(--dark);\n  background-color: var(--light);\n  border: 1px solid;\n  border-radius: 5px;\n  opacity: 0;\n  transition: 0.2s;\n}\n.expand-button > svg {\n  fill: var(--light);\n  filter: contrast(0.3);\n}\n.expand-button:hover {\n  cursor: pointer;\n  border-color: var(--secondary);\n}\n.expand-button:focus {\n  outline: 0;\n}\n\npre:hover > .expand-button {\n  opacity: 1;\n  transition: 0.2s;\n}\n\n#mermaid-container {\n  position: fixed;\n  contain: layout;\n  z-index: 999;\n  left: 0;\n  top: 0;\n  width: 100vw;\n  height: 100vh;\n  overflow: hidden;\n  display: none;\n  backdrop-filter: blur(4px);\n  background: rgba(0, 0, 0, 0.5);\n}\n#mermaid-container.active {\n  display: inline-block;\n}\n#mermaid-container > #mermaid-space {\n  border: 1px solid var(--lightgray);\n  background-color: var(--light);\n  border-radius: 5px;\n  position: fixed;\n  top: 50%;\n  left: 50%;\n  transform: translate(-50%, -50%);\n  height: 80vh;\n  width: 80vw;\n  overflow: hidden;\n}\n#mermaid-container > #mermaid-space > .mermaid-content {\n  position: relative;\n  transform-origin: 0 0;\n  transition: transform 0.1s ease;\n  overflow: visible;\n  min-height: 200px;\n  min-width: 200px;\n}\n#mermaid-container > #mermaid-space > .mermaid-content pre {\n  margin: 0;\n  border: none;\n}\n#mermaid-container > #mermaid-space > .mermaid-content svg {\n  max-width: none;\n  height: auto;\n}\n#mermaid-container > #mermaid-space > .mermaid-controls {\n  position: absolute;\n  bottom: 20px;\n  right: 20px;\n  display: flex;\n  gap: 8px;\n  padding: 8px;\n  background: var(--light);\n  border: 1px solid var(--lightgray);\n  border-radius: 6px;\n  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);\n  z-index: 2;\n}\n#mermaid-container > #mermaid-space > .mermaid-controls .mermaid-control-button {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  width: 32px;\n  height: 32px;\n  padding: 0;\n  border: 1px solid var(--lightgray);\n  background: var(--light);\n  color: var(--dark);\n  border-radius: 4px;\n  cursor: pointer;\n  font-size: 16px;\n  font-family: var(--bodyFont);\n  transition: all 0.2s ease;\n}\n#mermaid-container > #mermaid-space > .mermaid-controls .mermaid-control-button:hover {\n  background: var(--lightgray);\n}\n#mermaid-container > #mermaid-space > .mermaid-controls .mermaid-control-button:active {\n  transform: translateY(1px);\n}\n#mermaid-container > #mermaid-space > .mermaid-controls .mermaid-control-button:nth-child(2) {\n  width: auto;\n  padding: 0 12px;\n  font-size: 14px;\n}";
@@ -25750,18 +25750,62 @@ var calloutMapping = {
 };
 function canonicalizeCallout(calloutName) {
   const normalizedCallout = calloutName.toLowerCase();
-  return calloutMapping[normalizedCallout] ?? calloutName;
+  return Object.hasOwn(calloutMapping, normalizedCallout) ? calloutMapping[normalizedCallout] : calloutName;
+}
+var DANGEROUS_URL_SCHEME_REGEX = /^[\u0000-\u0020]*(?:javascript|vbscript|data):/i;
+function isSafeUrl(url) {
+  return !DANGEROUS_URL_SCHEME_REGEX.test(url);
 }
 var externalLinkRegex = /^https?:\/\//i;
 var wikilinkRegex = new RegExp(
-  /!?\[\[([^[]\]#|\\]+)?(#+[^[]\]#|\\]+)?(\\?\|[^[]\]#]*)?\]\]/g
+  /!?\[\[([^\[\]#|\\]+)?(#+[^\[\]#|\\]+)?(\\?\|[^\[\]#]*)?\]\]/g
 );
-var calloutRegex = new RegExp(/^\[!([\w-]+)\|?(.+?)?\]([+-]?)/);
-var calloutLineRegex = new RegExp(/^> *\[!\w+\|?.*?\][+-]?.*$/gm);
-var videoExtensionRegex = new RegExp(/\.(mp4|webm|ogg|avi|mov|flv|wmv|mkv|mpg|mpeg|3gp|m4v)$/);
-var wikilinkImageEmbedRegex = new RegExp(
-  /^(?<alt>(?!^\d*x?\d*$).*?)?(\|?\s*?(?<width>\d+)(x(?<height>\d+))?)?$/
-);
+var calloutRegex = /^\[!([\w-]+)(?:\|([^\]]+))?\]([+-]?)/;
+var calloutLineRegex = /^> *\[![\w-]+(?:\|[^\]]*)?\][+-]?.*$/gm;
+var videoExtensionRegex = /\.(mp4|webm|ogg|avi|mov|flv|wmv|mkv|mpg|mpeg|3gp|m4v)$/;
+var pureImageSizeRegex = /^(\d+)(?:x(\d+))?$/;
+function parseWikilinkImageAlias(rawAlias) {
+  const trimmed = rawAlias.trim();
+  if (trimmed.length === 0) {
+    return { alt: "", width: "auto", height: "auto" };
+  }
+  const pureMatch = pureImageSizeRegex.exec(trimmed);
+  if (pureMatch) {
+    return {
+      alt: "",
+      width: pureMatch[1] ?? "auto",
+      height: pureMatch[2] ?? "auto"
+    };
+  }
+  const pipeIdx = trimmed.lastIndexOf("|");
+  if (pipeIdx !== -1) {
+    const afterPipe = trimmed.slice(pipeIdx + 1).trim();
+    const sizeMatch = pureImageSizeRegex.exec(afterPipe);
+    if (sizeMatch) {
+      return {
+        alt: trimmed.slice(0, pipeIdx).trimEnd(),
+        width: sizeMatch[1] ?? "auto",
+        height: sizeMatch[2] ?? "auto"
+      };
+    }
+  }
+  let i = trimmed.length;
+  while (i > 0 && !/\s/.test(trimmed[i - 1])) {
+    i--;
+  }
+  if (i > 0) {
+    const tail = trimmed.slice(i);
+    const tailMatch = pureImageSizeRegex.exec(tail);
+    if (tailMatch && tailMatch[2]) {
+      return {
+        alt: trimmed.slice(0, i).trimEnd(),
+        width: tailMatch[1] ?? "auto",
+        height: tailMatch[2]
+      };
+    }
+  }
+  return { alt: trimmed, width: "auto", height: "auto" };
+}
 function isResolvableWikilink(fp, allSlugs) {
   if (!allSlugs || allSlugs.length === 0) return false;
   const targetCanonical = slugifyFilePath(fp);
@@ -25826,11 +25870,13 @@ var ObsidianFlavoredMarkdown = (userOpts) => {
                 if (wikilinkNode.embedded) {
                   const ext = default2.extname(fp).toLowerCase();
                   const url = slugifyFilePath(fp);
-                  if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"].includes(ext)) {
-                    const match = wikilinkImageEmbedRegex.exec(alias ?? "");
-                    const alt = match?.groups?.alt ?? "";
-                    const width = match?.groups?.width ?? "auto";
-                    const height = match?.groups?.height ?? "auto";
+                  if (!isSafeUrl(fp) || !isSafeUrl(url)) {
+                    replacement = {
+                      type: "text",
+                      value: alias ?? fp
+                    };
+                  } else if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"].includes(ext)) {
+                    const { alt, width, height } = parseWikilinkImageAlias(alias ?? "");
                     const imageNode = {
                       type: "image",
                       url,
@@ -25845,38 +25891,78 @@ var ObsidianFlavoredMarkdown = (userOpts) => {
                     };
                     replacement = imageNode;
                   } else if (ext === ".svg") {
-                    const match = wikilinkImageEmbedRegex.exec(alias ?? "");
-                    const alt = match?.groups?.alt ?? "";
-                    const width = match?.groups?.width ?? "auto";
-                    const height = match?.groups?.height ?? "auto";
+                    const { alt, width, height } = parseWikilinkImageAlias(alias ?? "");
                     replacement = {
-                      type: "html",
-                      value: `<object data="${url}" type="image/svg+xml" width="${width}" height="${height}" aria-label="${alt}"></object>`
+                      type: "emphasis",
+                      data: {
+                        hName: "object",
+                        hProperties: {
+                          data: url,
+                          type: "image/svg+xml",
+                          width,
+                          height,
+                          "aria-label": alt
+                        },
+                        hChildren: []
+                      },
+                      children: []
                     };
                   } else if ([".mp4", ".webm", ".ogv", ".mov", ".mkv"].includes(ext)) {
                     replacement = {
-                      type: "html",
-                      value: `<video src="${url}" controls></video>`
+                      type: "emphasis",
+                      data: {
+                        hName: "video",
+                        hProperties: {
+                          src: url,
+                          controls: true
+                        },
+                        hChildren: []
+                      },
+                      children: []
                     };
                   } else if ([".mp3", ".webm", ".wav", ".m4a", ".ogg", ".3gp", ".flac"].includes(ext)) {
                     replacement = {
-                      type: "html",
-                      value: `<audio src="${url}" controls></audio>`
+                      type: "emphasis",
+                      data: {
+                        hName: "audio",
+                        hProperties: {
+                          src: url,
+                          controls: true
+                        },
+                        hChildren: []
+                      },
+                      children: []
                     };
                   } else if ([".pdf"].includes(ext)) {
                     replacement = {
-                      type: "html",
-                      value: `<iframe src="${url}" class="pdf"></iframe>`
+                      type: "emphasis",
+                      data: {
+                        hName: "iframe",
+                        hProperties: {
+                          src: url,
+                          className: ["pdf"]
+                        },
+                        hChildren: []
+                      },
+                      children: []
                     };
                   } else {
                     const transcludeUrl = slugifyFilePath(fp, true);
                     const block = anchor ? `#${anchor}` : "";
+                    const escapedTranscludeUrl = escapeHTML(transcludeUrl);
+                    const escapedBlock = escapeHTML(block);
+                    const escapedAlias = escapeHTML(alias ?? "");
                     replacement = {
                       type: "html",
                       data: { hProperties: { transclude: true } },
-                      value: `<blockquote class="transclude" data-url="${transcludeUrl}" data-block="${block}" data-embed-alias="${alias ?? ""}"><a href="${transcludeUrl + block}" class="transclude-inner">Transclude of ${transcludeUrl}${block}</a></blockquote>`
+                      value: `<blockquote class="transclude" data-url="${escapedTranscludeUrl}" data-block="${escapedBlock}" data-embed-alias="${escapedAlias}"><a href="${escapedTranscludeUrl}${escapedBlock}" class="transclude-inner">Transclude of ${escapedTranscludeUrl}${escapedBlock}</a></blockquote>`
                     };
                   }
+                } else if (!isSafeUrl(fp)) {
+                  replacement = {
+                    type: "text",
+                    value: alias ?? fp
+                  };
                 } else if (fp.match(externalLinkRegex)) {
                   const linkNode = {
                     type: "link",
@@ -25888,8 +25974,14 @@ var ObsidianFlavoredMarkdown = (userOpts) => {
                   const exists = isResolvableWikilink(fp, ctx.allSlugs);
                   if (!exists) {
                     replacement = {
-                      type: "html",
-                      value: `<a class="internal broken">${alias ?? fp}</a>`
+                      type: "emphasis",
+                      data: {
+                        hName: "a",
+                        hProperties: {
+                          className: ["internal", "broken"]
+                        }
+                      },
+                      children: [{ type: "text", value: alias ?? fp }]
                     };
                   } else {
                     const anchorPart = anchor ? `#${anchor}` : "";
@@ -25923,8 +26015,14 @@ var ObsidianFlavoredMarkdown = (userOpts) => {
                 const highlightNode = node2;
                 const text6 = highlightNode.children?.map(getLiteralValue).join("") ?? "";
                 parent.children[index2] = {
-                  type: "html",
-                  value: `<span class="text-highlight">${text6}</span>`
+                  type: "emphasis",
+                  data: {
+                    hName: "span",
+                    hProperties: {
+                      className: ["text-highlight"]
+                    }
+                  },
+                  children: [{ type: "text", value: text6 }]
                 };
                 return SKIP3;
               }
@@ -25979,18 +26077,22 @@ var ObsidianFlavoredMarkdown = (userOpts) => {
                     if (isEmbed) {
                       return fullMatch;
                     }
+                    const escapedAlias = escapeHTML(alias);
+                    if (!isSafeUrl(fp)) {
+                      return escapedAlias;
+                    }
                     const anchorPart = anchor ? `#${anchor}` : "";
                     if (fp.match(externalLinkRegex)) {
-                      return `<a href="${fp}">${alias}</a>`;
+                      return `<a href="${escapeHTML(fp)}">${escapedAlias}</a>`;
                     }
-                    return `<a href="${fp}${anchorPart}">${alias}</a>`;
+                    return `<a href="${escapeHTML(fp + anchorPart)}">${escapedAlias}</a>`;
                   }
                 );
               }
               if (opts.highlight) {
                 node2.value = node2.value.replace(
                   /==((?!=).+?)==/g,
-                  `<span class="text-highlight">$1</span>`
+                  (_match, text6) => `<span class="text-highlight">${escapeHTML(text6)}</span>`
                 );
               }
               if (opts.parseTags) {
@@ -25999,7 +26101,7 @@ var ObsidianFlavoredMarkdown = (userOpts) => {
                   (_match, tag) => {
                     if (/^[\d/]+$/.test(tag)) return `#${tag}`;
                     const slug = slugTag(tag);
-                    return `<a href="${base2}/tags/${slug}" class="tag-link">${slug}</a>`;
+                    return `<a href="${escapeHTML(base2)}/tags/${escapeHTML(slug)}" class="tag-link">${escapeHTML(slug)}</a>`;
                   }
                 );
               }
@@ -26012,9 +26114,24 @@ var ObsidianFlavoredMarkdown = (userOpts) => {
           return (tree, _file) => {
             visit3(tree, "image", (node2, index2, parent) => {
               if (parent && index2 !== void 0 && videoExtensionRegex.test(node2.url)) {
+                if (!isSafeUrl(node2.url)) {
+                  parent.children.splice(index2, 1, {
+                    type: "text",
+                    value: node2.alt ?? ""
+                  });
+                  return SKIP3;
+                }
                 const newNode = {
-                  type: "html",
-                  value: `<video controls src="${node2.url}"></video>`
+                  type: "emphasis",
+                  data: {
+                    hName: "video",
+                    hProperties: {
+                      controls: true,
+                      src: node2.url
+                    },
+                    hChildren: []
+                  },
+                  children: []
                 };
                 parent.children.splice(index2, 1, newNode);
                 return SKIP3;

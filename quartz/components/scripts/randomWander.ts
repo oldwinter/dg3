@@ -38,7 +38,8 @@ export function pickRandomWanderSlug(
 
 export function randomWanderHref(basePath: string, slug: string): string | undefined {
   if (!isSafeRandomWanderSlug(slug)) return undefined
-  return `${basePath}/${slug}`
+  const normalizedBasePath = basePath.replace(/\/+$/, "")
+  return `${normalizedBasePath}/${slug}`
 }
 
 export const randomWanderScript = `

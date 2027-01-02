@@ -1,7 +1,139 @@
 import fs from "fs"
 import path from "path"
-import { execSync } from "child_process"
+import { execFileSync } from "child_process"
 import YAML from "yaml"
+
+const SAFE_PLUGIN_NAME_PATTERN = /^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/
+const SAFE_NPM_PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/
+const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/@+-]+$/
+const SAFE_GIT_COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i
+const SAFE_GITHUB_REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+export function validatePluginName(name) {
+  if (typeof name !== "string" || name.length === 0 || name.includes("\0") || name.includes("\\")) {
+    throw new Error(`Invalid plugin name: ${JSON.stringify(name)}`)
+  }
+  const segments = name.split("/")
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    throw new Error(`Invalid plugin name: ${JSON.stringify(name)}`)
+  }
+  if (!SAFE_PLUGIN_NAME_PATTERN.test(name)) {
+    throw new Error(`Invalid plugin name: ${JSON.stringify(name)}`)
+  }
+  return name
+}
+
+export function validateNpmPackageName(packageName) {
+  if (typeof packageName !== "string" || !SAFE_NPM_PACKAGE_NAME_PATTERN.test(packageName)) {
+    throw new Error(`Invalid npm package name: ${JSON.stringify(packageName)}`)
+  }
+  const segments = packageName.split("/")
+  if (segments.some((seg) => seg === "." || seg === "..")) {
+    throw new Error(`Invalid npm package name: ${JSON.stringify(packageName)}`)
+  }
+  return packageName
+}
+
+export function validateGitRef(ref) {
+  if (
+    typeof ref !== "string" ||
+    ref.length === 0 ||
+    ref.startsWith("-") ||
+    ref.includes("..") ||
+    ref.includes("@{") ||
+    ref.includes("//") ||
+    ref.includes("\\") ||
+    ref.endsWith("/") ||
+    ref.endsWith(".") ||
+    ref.endsWith(".lock") ||
+    !SAFE_GIT_REF_PATTERN.test(ref)
+  ) {
+    throw new Error(`Invalid Git ref: ${JSON.stringify(ref)}`)
+  }
+  return ref
+}
+
+export function validateGitCommit(commit) {
+  if (commit === "local" || commit === "unknown") {
+    return commit
+  }
+  if (typeof commit !== "string" || !SAFE_GIT_COMMIT_PATTERN.test(commit)) {
+    throw new Error(`Invalid Git commit hash: ${JSON.stringify(commit)}`)
+  }
+  return commit
+}
+
+export function validateGitHttpsUrl(rawUrl) {
+  if (
+    typeof rawUrl !== "string" ||
+    rawUrl.length === 0 ||
+    rawUrl.startsWith("-") ||
+    /[\u0000-\u0020\u007f]/.test(rawUrl)
+  ) {
+    throw new Error(`Invalid Git repository URL: ${JSON.stringify(rawUrl)}`)
+  }
+  let parsed
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new Error(`Invalid Git repository URL: ${JSON.stringify(rawUrl)}`)
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.search !== "" ||
+    parsed.hash !== "" ||
+    parsed.hostname.length === 0 ||
+    parsed.pathname === "/" ||
+    parsed.pathname.includes("..")
+  ) {
+    throw new Error(
+      `Disallowed Git repository URL (HTTPS without credentials/query required): ${rawUrl}`,
+    )
+  }
+  return rawUrl
+}
+
+export function validateSubdir(subdir) {
+  if (
+    typeof subdir !== "string" ||
+    subdir.length === 0 ||
+    subdir.includes("\0") ||
+    subdir.includes("\\") ||
+    subdir.startsWith("/") ||
+    path.isAbsolute(subdir)
+  ) {
+    throw new Error(`Invalid plugin subdir: ${JSON.stringify(subdir)}`)
+  }
+  const segments = subdir.split("/")
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    throw new Error(`Invalid plugin subdir: ${JSON.stringify(subdir)}`)
+  }
+  return subdir
+}
+
+export function resolvePluginDir(name, pluginsDir = PLUGINS_DIR) {
+  const safeName = validatePluginName(name)
+  const root = path.resolve(pluginsDir)
+  const resolved = path.resolve(root, safeName)
+  const rel = path.relative(root, resolved)
+  if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Plugin path escapes plugins directory: ${name}`)
+  }
+  return resolved
+}
+
+export function resolveSubdirPath(rootDir, subdir) {
+  const safeSubdir = validateSubdir(subdir)
+  const root = path.resolve(rootDir)
+  const resolved = path.resolve(root, safeSubdir)
+  const rel = path.relative(root, resolved)
+  if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Plugin subdir escapes root directory: ${subdir}`)
+  }
+  return resolved
+}
 
 const LOCKFILE_PATH = path.join(process.cwd(), "quartz.lock.json")
 const PLUGINS_DIR = path.join(process.cwd(), ".quartz", "plugins")
@@ -166,33 +298,67 @@ export function readManifestFromPackageJson(pluginDir) {
 export function parseGitSource(source) {
   const url = getSourceUrl(source)
   const subdir = getSourceSubdir(source)
+  if (subdir !== undefined) {
+    validateSubdir(subdir)
+  }
+  const explicitName = typeof source === "object" && source !== null ? source.name : undefined
+  if (explicitName !== undefined) {
+    validatePluginName(explicitName)
+  }
+
   if (isLocalSource(url)) {
     const resolved = path.resolve(url)
-    const name = typeof source === "object" && source.name ? source.name : path.basename(resolved)
+    const name = validatePluginName(explicitName ?? path.basename(resolved))
     return { name, url: resolved, ref: undefined, local: true, subdir }
   }
   if (url.startsWith("github:")) {
-    const [repoPath, ref] = url.replace("github:", "").split("#")
+    const spec = url.slice("github:".length)
+    const hashParts = spec.split("#")
+    if (hashParts.length > 2) {
+      throw new Error(`Invalid GitHub plugin source: ${formatSource(source)}`)
+    }
+    const [repoPath, ref] = hashParts
+    if (!SAFE_GITHUB_REPO_PATTERN.test(repoPath)) {
+      throw new Error(`Invalid GitHub repository spec: ${formatSource(source)}`)
+    }
     const [owner, repo] = repoPath.split("/")
-    const name = typeof source === "object" && source.name ? source.name : repo
+    if (ref !== undefined) {
+      validateGitRef(ref)
+    }
+    const name = validatePluginName(explicitName ?? repo)
     return { name, url: `https://github.com/${owner}/${repo}.git`, ref, subdir }
   }
   if (url.startsWith("git+")) {
-    const raw = url.replace("git+", "")
-    const [parsed, ref] = raw.split("#")
-    const name =
-      typeof source === "object" && source.name ? source.name : path.basename(parsed, ".git")
+    const raw = url.slice("git+".length)
+    const hashParts = raw.split("#")
+    if (hashParts.length > 2) {
+      throw new Error(`Invalid git+ plugin source: ${formatSource(source)}`)
+    }
+    const [parsed, ref] = hashParts
+    validateGitHttpsUrl(parsed)
+    if (ref !== undefined) {
+      validateGitRef(ref)
+    }
+    const name = validatePluginName(explicitName ?? path.basename(parsed, ".git"))
     return { name, url: parsed, ref, subdir }
   }
   if (url.startsWith("https://")) {
-    const [parsed, ref] = url.split("#")
-    const name =
-      typeof source === "object" && source.name ? source.name : path.basename(parsed, ".git")
+    const hashParts = url.split("#")
+    if (hashParts.length > 2) {
+      throw new Error(`Invalid HTTPS plugin source: ${formatSource(source)}`)
+    }
+    const [parsed, ref] = hashParts
+    validateGitHttpsUrl(parsed)
+    if (ref !== undefined) {
+      validateGitRef(ref)
+    }
+    const name = validatePluginName(explicitName ?? path.basename(parsed, ".git"))
     return { name, url: parsed, ref, subdir }
   }
   // Handle npm scoped packages
   if (typeof url === "string" && url.startsWith("@") && url.includes("/") && !url.includes(":")) {
-    const name = typeof source === "object" && source.name ? source.name : url
+    validateNpmPackageName(url)
+    const name = validatePluginName(explicitName ?? url)
     return { name, url: "", npmPackage: true, subdir }
   }
   throw new Error(`Cannot parse plugin source: ${formatSource(source)}`)
@@ -200,7 +366,10 @@ export function parseGitSource(source) {
 
 export function getGitCommit(pluginDir) {
   try {
-    return execSync("git rev-parse HEAD", { cwd: pluginDir, encoding: "utf-8" }).trim()
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: pluginDir,
+      encoding: "utf-8",
+    }).trim()
   } catch {
     return "unknown"
   }

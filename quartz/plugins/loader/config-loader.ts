@@ -495,6 +495,7 @@ export async function loadQuartzConfig(
   const builtinTransformers: unknown[] = []
   const builtinEmitters = [
     builtinPlugins.ComponentResources(),
+    builtinPlugins.LazyComponentChunks(),
     builtinPlugins.Assets(),
     builtinPlugins.Static(),
   ]
@@ -655,8 +656,10 @@ export async function loadQuartzLayout(layoutOverrides?: {
 
   // Build per-page-type overrides
   const byPageType: Record<string, Partial<FullPageLayout>> = {}
+  const forbiddenKeys = new Set(["__proto__", "constructor", "prototype"])
   if (layoutConfig.byPageType) {
     for (const [pageType, override] of Object.entries(layoutConfig.byPageType)) {
+      if (forbiddenKeys.has(pageType)) continue
       let filteredEntries = enabledWithLayout
 
       // Apply exclusions
@@ -677,7 +680,7 @@ export async function loadQuartzLayout(layoutOverrides?: {
               FullPageLayout,
               "header" | "left" | "right" | "beforeBody" | "afterBody" | "footer"
             >
-            if (key in ptLayout) {
+            if (!forbiddenKeys.has(pos) && Object.hasOwn(ptLayout, key)) {
               ;(ptLayout as Record<string, unknown>)[key] = []
             }
           }
@@ -797,7 +800,9 @@ export function buildLayoutForEntries(
       component = applyConditionWrapper(component, layout.condition)
     }
 
-    const posArray = positions[layout.position]
+    const posArray = Object.hasOwn(positions, layout.position)
+      ? positions[layout.position]
+      : undefined
     if (posArray) {
       posArray.push({
         component,
@@ -826,7 +831,9 @@ export function buildLayoutForEntries(
     const defaultPosition = layoutDefaults?.defaultPosition
     if (!defaultPosition) continue
 
-    const posArray = positions[defaultPosition]
+    const posArray = Object.hasOwn(positions, defaultPosition)
+      ? positions[defaultPosition]
+      : undefined
     if (!posArray) {
       continue
     }
@@ -890,7 +897,7 @@ export function resolveGroups(
       if (!groupedComponents.has(item.group)) {
         groupedComponents.set(item.group, [])
         // Use explicit group priority from config if set, otherwise fall back to first member's priority
-        const groupConfig = groups[item.group]
+        const groupConfig = Object.hasOwn(groups, item.group) ? groups[item.group] : undefined
         groupPriority.set(item.group, groupConfig?.priority ?? item.priority)
       }
       const groupMembers = groupedComponents.get(item.group)
@@ -917,7 +924,7 @@ export function resolveGroups(
 
       const members = groupedComponents.get(item.group)
       if (!members) continue
-      const groupConfig = groups[item.group] ?? {}
+      const groupConfig = Object.hasOwn(groups, item.group) ? groups[item.group] : {}
 
       const flexComponents = members.map((m) => ({
         Component: m.component,

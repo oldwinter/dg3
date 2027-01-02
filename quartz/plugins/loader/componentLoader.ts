@@ -2,6 +2,7 @@ import { componentRegistry } from "../../components/registry"
 import { ComponentManifest, PluginManifest } from "./types"
 import { QuartzComponentConstructor } from "../../components/types"
 import { getPluginSubpathEntry, toFileUrl } from "./gitLoader"
+import { decorateExternalComponent } from "./lazyComponentScripts"
 
 export async function loadComponentsFromPackage(
   pluginName: string,
@@ -20,19 +21,30 @@ export async function loadComponentsFromPackage(
     }
 
     const componentEntries = Object.entries(manifest.components)
+    const decoratedMap = new Map<string, QuartzComponentConstructor>()
     for (const [exportName, componentManifest] of componentEntries) {
-      const component = componentsModule[exportName]
-      if (!component) {
+      const rawComponent = componentsModule[exportName]
+      if (!rawComponent) {
         console.warn(
           `Component "${exportName}" declared in manifest but not found in ${pluginName}/components`,
         )
         continue
       }
 
+      const component =
+        typeof rawComponent === "function"
+          ? decorateExternalComponent(
+              pluginName,
+              exportName,
+              rawComponent as QuartzComponentConstructor,
+            )
+          : (rawComponent as QuartzComponentConstructor)
+      decoratedMap.set(exportName, component)
+
       // Register under the fully-qualified key (pluginName/exportName)
       componentRegistry.register(
         `${pluginName}/${exportName}`,
-        component as QuartzComponentConstructor,
+        component,
         pluginName,
         componentManifest as ComponentManifest,
       )
@@ -42,7 +54,7 @@ export async function loadComponentsFromPackage(
       if (!componentRegistry.get(exportName)) {
         componentRegistry.register(
           exportName,
-          component as QuartzComponentConstructor,
+          component,
           pluginName,
           componentManifest as ComponentManifest,
         )
@@ -53,11 +65,11 @@ export async function loadComponentsFromPackage(
     // (e.g. "footer", "note-properties") for direct kebab-case lookup
     if (componentEntries.length === 1) {
       const [exportName] = componentEntries[0]
-      const component = componentsModule[exportName]
+      const component = decoratedMap.get(exportName)
       if (component && !componentRegistry.get(pluginName)) {
         componentRegistry.register(
           pluginName,
-          component as QuartzComponentConstructor,
+          component,
           pluginName,
           componentEntries[0][1] as ComponentManifest,
         )

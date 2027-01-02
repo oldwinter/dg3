@@ -23,6 +23,7 @@ export class ComponentRegistry {
   private components = new Map<string, RegisteredComponent>()
   private instanceCache = new Map<string, QuartzComponent>()
   private optionOverrides = new Map<string, Record<string, unknown>>()
+  private nextCtorId = 0
 
   register(
     name: string,
@@ -71,8 +72,7 @@ export class ComponentRegistry {
     // We store constructor name as a hint but rely on a unique id for identity
     const ctorId =
       (constructor as unknown as { __cacheId?: string }).__cacheId ??
-      ((constructor as unknown as { __cacheId: string }).__cacheId =
-        `ctor_${this.instanceCache.size}`)
+      ((constructor as unknown as { __cacheId: string }).__cacheId = `ctor_${this.nextCtorId++}`)
     const cacheKey = `${ctorId}:${optsKey}`
 
     const cached = this.instanceCache.get(cacheKey)

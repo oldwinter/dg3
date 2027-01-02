@@ -32,8 +32,12 @@ async function mouseEnterHandler(
     if (hash !== "") {
       const inner = popoverElement.querySelector(".popover-inner") as HTMLElement | null
       if (inner) {
-        const targetAnchor = `#popover-internal-${hash.slice(1)}`
-        const heading = inner.querySelector(targetAnchor) as HTMLElement | null
+        const targetId = `popover-internal-${hash.slice(1)}`
+        const byId = document.getElementById(targetId)
+        let heading: HTMLElement | null = byId && inner.contains(byId) ? byId : null
+        if (!heading && typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+          heading = inner.querySelector(`#${CSS.escape(targetId)}`) as HTMLElement | null
+        }
         if (heading) {
           // leave ~12px of buffer when scrolling to a heading
           inner.scroll({ top: heading.offsetTop - 12, behavior: "instant" })
@@ -42,8 +46,25 @@ async function mouseEnterHandler(
     }
   }
 
-  const targetUrl = new URL(link.href)
-  const hash = decodeURIComponent(targetUrl.hash)
+  let targetUrl: URL
+  try {
+    targetUrl = new URL(link.href)
+  } catch {
+    return
+  }
+  if (
+    targetUrl.origin !== window.location.origin ||
+    (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:")
+  ) {
+    return
+  }
+
+  let hash = ""
+  try {
+    hash = decodeURIComponent(targetUrl.hash)
+  } catch {
+    hash = targetUrl.hash
+  }
   targetUrl.hash = ""
   targetUrl.search = ""
   const popoverId = `popover-${link.pathname}`
