@@ -113,8 +113,66 @@ async function joinScripts(scripts: string[]): Promise<string> {
   return res.code
 }
 
+const asyncStylesheetActivatorScript = `
+for (const link of document.querySelectorAll('link[data-async-stylesheet="true"]')) {
+  if (!(link instanceof HTMLLinkElement)) continue
+  const activate = () => {
+    link.media = "all"
+  }
+  if (link.sheet) {
+    activate()
+  } else {
+    link.addEventListener("load", activate, { once: true })
+  }
+}
+`
+
+const readerModePersistenceScript = `
+const storageKey = "reader-mode"
+
+const applyStoredReaderMode = () => {
+  try {
+    const enabled = window.localStorage.getItem(storageKey) === "true"
+    document.documentElement.setAttribute("reader-mode", enabled ? "on" : "off")
+  } catch {}
+}
+
+const bindReaderModeToggle = () => {
+  const toggle = document.querySelector(".readermode")
+  if (!(toggle instanceof HTMLElement) || toggle.dataset.persistenceBound === "true") {
+    return
+  }
+
+  toggle.dataset.persistenceBound = "true"
+  toggle.addEventListener("click", () => {
+    window.setTimeout(() => {
+      try {
+        const enabled = document.documentElement.getAttribute("reader-mode") === "on"
+        window.localStorage.setItem(storageKey, String(enabled))
+      } catch {}
+    }, 0)
+  })
+}
+
+const syncReaderMode = () => {
+  applyStoredReaderMode()
+  bindReaderModeToggle()
+}
+
+document.addEventListener("nav", syncReaderMode)
+document.addEventListener("DOMContentLoaded", syncReaderMode)
+syncReaderMode()
+`
+
+function stripLeadingCharset(css: string): string {
+  return css.replace(/^\uFEFF?\s*@charset\s+["'][^"']+["']\s*;/i, "")
+}
+
 function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentResources) {
   const cfg = ctx.cfg.configuration
+
+  componentResources.beforeDOMLoaded.push(asyncStylesheetActivatorScript)
+  componentResources.beforeDOMLoaded.push(readerModePersistenceScript)
 
   componentResources.afterDOMLoaded.push(headingPermalinksScript)
   componentResources.afterDOMLoaded.push(quoteLinkScript)
@@ -400,56 +458,37 @@ export const ComponentResources: QuartzEmitterPlugin = () => {
         (c) => !componentResources.componentCssStrings.has(c),
       )
 
-      // Core CSS: theme + fonts + global CSS + base styles (no per-component CSS)
+      const componentCssChunks = [...componentResources.componentCssStrings].map(
+        stripLeadingCharset,
+      )
+
+      const extractedInlineResources = new Map<string, string>()
+      const inlinePluginCssChunks: string[] = []
+      for (const cssResource of resources.css) {
+        if (!(cssResource.inline ?? false)) continue
+        inlinePluginCssChunks.push(stripLeadingCharset(cssResource.content))
+        // Empty string signals renderPage() that this inline stylesheet was merged into index.css.
+        extractedInlineResources.set(cssResource.content, "")
+      }
+
+      // Core CSS: theme + fonts + component CSS + inline plugin CSS + global CSS + base styles.
+      // Bundling component & inline plugin CSS into the single preloaded index-<hash>.css
+      // eliminates 25+ render-blocking HTTP requests per page and improves Brotli compression.
       const quartzBase = joinStyles(
         ctx.cfg.configuration.theme,
-        googleFontsStyleSheet,
-        ...globalCss,
-        baseStyles,
+        stripLeadingCharset(googleFontsStyleSheet),
+        ...componentCssChunks,
+        ...inlinePluginCssChunks,
+        ...globalCss.map(stripLeadingCharset),
+        stripLeadingCharset(baseStyles),
       )
-      const stylesheet = `@layer quartz-base {\n${quartzBase}\n}\n${customStyles}`
+      const stylesheet = `@layer quartz-base {\n${quartzBase}\n}\n${stripLeadingCharset(customStyles)}`
 
       const prescript = await joinScripts(componentResources.beforeDOMLoaded)
-
-      let postscript: string
-      if (!useHashing) {
-        // Serve mode: monolithic IIFE bundle for fast rebuilds
-        postscript = await joinScripts(componentResources.afterDOMLoaded)
-      } else {
-        // Production: emit each afterDOMLoaded script as an individual cached file,
-        // then generate an orchestrator that imports them with correct ordering.
-        // The last script is always the SPA router (pushed last by addGlobalPageResources),
-        // which must execute after all other scripts register their nav listeners.
-        const scripts = componentResources.afterDOMLoaded
-        const scriptFilenames: string[] = []
-
-        for (let i = 0; i < scripts.length; i++) {
-          const hash = hashContent(scripts[i])
-          const slug = `static/scripts/script-${i}-${hash}`
-          const filename = `${slug}.js`
-          scriptFilenames.push(filename)
-
-          yield write({
-            ctx,
-            slug: slug as FullSlug,
-            ext: ".js",
-            content: scripts[i],
-          })
-        }
-
-        // Generate orchestrator: import all component scripts in parallel,
-        // then import SPA router last (it dispatches the initial nav event)
-        const componentImports = scriptFilenames
-          .slice(0, -1)
-          .map((f) => `import("./${f}")`)
-          .join(",\n  ")
-
-        const spaImport = `await import("./${scriptFilenames[scriptFilenames.length - 1]}");`
-
-        postscript = [`await Promise.all([\n  ${componentImports}\n]);`, spaImport]
-          .filter(Boolean)
-          .join("\n")
-      }
+      // Bundle and minify all afterDOMLoaded scripts into a single cached file (with SPA router
+      // last so all nav listeners register before initial nav dispatch). Eliminates the 30-file
+      // 3-hop dynamic-import waterfall in production builds while staying content-hashed.
+      const postscript = await joinScripts(componentResources.afterDOMLoaded)
 
       const lightningTargets = {
         safari: (15 << 16) | (6 << 8), // 15.6
@@ -467,66 +506,7 @@ export const ComponentResources: QuartzEmitterPlugin = () => {
         include: Features.MediaQueries,
       }).code.toString()
 
-      const cssStringToFilename = new Map<string, string>()
-      for (const cssString of componentResources.componentCssStrings) {
-        if (cssStringToFilename.has(cssString)) continue
-
-        const wrapped = `@layer quartz-base {\n${cssString}\n}`
-        const minified = transform({
-          filename: "component.css",
-          code: Buffer.from(wrapped),
-          minify: true,
-          targets: lightningTargets,
-          include: Features.MediaQueries,
-        }).code.toString()
-
-        const hash = hashContent(minified)
-        const slug = `component-${hash}`
-        const filename = `${slug}.css`
-        cssStringToFilename.set(cssString, filename)
-
-        yield write({
-          ctx,
-          slug: slug as FullSlug,
-          ext: ".css",
-          content: minified,
-        })
-      }
-
-      ctx.componentCssMap = cssStringToFilename
-
-      // Extract inline CSS/JS from plugin externalResources() into external files.
-      // This prevents large inline payloads (e.g. theme CSS) from being duplicated
-      // into every HTML page's <head>.
-      const extractedInlineResources = new Map<string, string>()
-      for (const cssResource of resources.css) {
-        if (!(cssResource.inline ?? false)) continue
-
-        let output: string
-        try {
-          output = transform({
-            filename: "plugin-resource.css",
-            code: Buffer.from(cssResource.content),
-            minify: true,
-            targets: lightningTargets,
-            include: Features.MediaQueries,
-          }).code.toString()
-        } catch {
-          output = cssResource.content
-        }
-
-        const hash = hashContent(output)
-        const slug = `static/resource-style-${hash}`
-        const filename = `${slug}.css`
-        extractedInlineResources.set(cssResource.content, filename)
-
-        yield write({
-          ctx,
-          slug: slug as FullSlug,
-          ext: ".css",
-          content: output,
-        })
-      }
+      ctx.componentCssMap = new Map()
 
       for (const jsResource of resources.js) {
         if (jsResource.contentType !== "inline") continue

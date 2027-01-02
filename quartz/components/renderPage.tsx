@@ -82,11 +82,12 @@ export function pageResources(
   }
 
   const extracted = ctx?.extractedInlineResources
-  const resolvedCss: CSSResource[] = staticResources.css.map((resource) => {
-    if (!(resource.inline ?? false) || !extracted) return resource
+  const resolvedCss: CSSResource[] = staticResources.css.flatMap((resource) => {
+    if (!(resource.inline ?? false) || !extracted) return [resource]
+    if (!extracted.has(resource.content)) return [resource]
     const filename = extracted.get(resource.content)
-    if (!filename) return resource
-    return { content: joinSegments(baseDir, filename) }
+    if (!filename) return []
+    return [{ content: joinSegments(baseDir, filename) }]
   })
 
   const resolvedJs: JSResource[] = staticResources.js.map((resource) => {
@@ -103,7 +104,8 @@ export function pageResources(
   })
 
   const contentIndexPath = joinSegments(baseDir, "static/contentIndex.json")
-  const contentIndexScript = `const fetchData = fetch("${contentIndexPath}").then(data => data.json())`
+  const contentIndexUrl = JSON.stringify(contentIndexPath)
+  const contentIndexScript = `let __quartzContentIndex;const fetchData={then(r,j){return(__quartzContentIndex??=fetch(${contentIndexUrl}).then(d=>d.json())).then(r,j)},catch(j){return(__quartzContentIndex??=fetch(${contentIndexUrl}).then(d=>d.json())).catch(j)},finally(f){return(__quartzContentIndex??=fetch(${contentIndexUrl}).then(d=>d.json())).finally(f)}};`
 
   const resources: StaticResources = {
     css: [
@@ -328,6 +330,75 @@ export function renderTranscludes(
   walk(root)
 }
 
+const KATEX_RESOURCE_RE = /(?:^|[/.-])katex(?:[/.-]|$)|copy-tex/i
+
+function treeContainsMath(root: Root): boolean {
+  let found = false
+  const walk = (node: Element | Root) => {
+    if (found) return
+    if (node.type === "element") {
+      if (node.tagName === "math") {
+        found = true
+        return
+      }
+      const cls: unknown = node.properties?.className
+      const list: string[] = Array.isArray(cls)
+        ? cls.map(String)
+        : typeof cls === "string"
+          ? cls.split(/\s+/)
+          : []
+      if (
+        list.some(
+          (token: string) =>
+            token === "katex" ||
+            token === "katex-display" ||
+            token === "katex-mathml" ||
+            token === "math" ||
+            token === "math-inline" ||
+            token === "math-display",
+        )
+      ) {
+        found = true
+        return
+      }
+    }
+    const children = (node as Root).children ?? []
+    for (const child of children) {
+      if (child && child.type === "element") {
+        walk(child)
+        if (found) return
+      }
+    }
+  }
+  walk(root)
+  return found
+}
+
+/** @internal Exported for testing only. */
+export function filterPageSpecificResources(
+  root: Root,
+  resources: StaticResources,
+  hasMathFrontmatter = false,
+): StaticResources {
+  const hasMath = hasMathFrontmatter || treeContainsMath(root)
+  const css = resources.css.flatMap((resource) => {
+    if (!KATEX_RESOURCE_RE.test(resource.content)) return [resource]
+    if (!hasMath) return []
+    return [{ ...resource, spaPreserve: false }]
+  })
+  const js = resources.js.flatMap((resource) => {
+    const srcOrScript = resource.contentType === "external" ? resource.src : resource.script
+    if (!KATEX_RESOURCE_RE.test(srcOrScript)) return [resource]
+    if (!hasMath) return []
+    return [{ ...resource, spaPreserve: false }]
+  })
+  return {
+    ...resources,
+    css,
+    js,
+  }
+}
+
 export function renderPage(
   cfg: GlobalConfiguration,
   slug: FullSlug,
@@ -351,6 +422,16 @@ export function renderPage(
 
   // set componentData.tree to the edited html that has transclusions rendered
   componentData.tree = root
+
+  const filteredResources = filterPageSpecificResources(
+    root,
+    pageResources,
+    Boolean(componentData.fileData.frontmatter?.math),
+  )
+  const renderComponentData: QuartzComponentProps = {
+    ...componentData,
+    externalResources: filteredResources,
+  }
 
   const {
     head: Head,
@@ -412,7 +493,7 @@ export function renderPage(
       : new URL(`https://${cfg.baseUrl}`).pathname.replace(/\/$/, "")
   const doc = (
     <html lang={lang} dir={direction}>
-      <Head {...componentData} />
+      <Head {...renderComponentData} />
       <body
         data-slug={slug}
         data-basepath={basePath}
@@ -493,7 +574,7 @@ export function renderPage(
           </Body>
         </div>
       </body>
-      {pageResources.js
+      {filteredResources.js
         .filter((resource) => resource.loadTime === "afterDOMReady")
         .map((res) => JSResourceToScriptElement(res, true))}
     </html>

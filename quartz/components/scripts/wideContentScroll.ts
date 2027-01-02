@@ -57,12 +57,37 @@ function initializeWideContentScroll() {
   if (targets.length === 0) return
 
   const cleanups = []
-  const updates = []
+  const items = []
   const resizeObserver =
     typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => updateAll())
 
+  const measureItem = (item) => {
+    const direction = getComputedStyle(item.target).direction === "rtl" ? "rtl" : "ltr"
+    return wideContentScrollState(
+      item.target.scrollLeft,
+      item.target.clientWidth,
+      item.target.scrollWidth,
+      direction,
+    )
+  }
+
+  const applyItem = (item, state) => {
+    item.target.classList.toggle("wide-content-scroll", state.overflowing || item.hadClass)
+    item.target.toggleAttribute("data-scroll-before", state.before)
+    item.target.toggleAttribute("data-scroll-after", state.after)
+    if (state.overflowing) {
+      if (item.originalTabIndex === null) item.target.tabIndex = 0
+      if (item.originalLabel === null) item.target.setAttribute("aria-label", item.label)
+    } else {
+      item.restoreAccessibility()
+    }
+  }
+
   const updateAll = () => {
-    for (const update of updates) update()
+    const states = items.map(measureItem)
+    for (let i = 0; i < items.length; i++) {
+      applyItem(items[i], states[i])
+    }
   }
 
   for (const target of targets) {
@@ -79,40 +104,31 @@ function initializeWideContentScroll() {
       if (originalLabel === null) target.removeAttribute("aria-label")
       else target.setAttribute("aria-label", originalLabel)
     }
-    const update = () => {
-      const direction = getComputedStyle(target).direction === "rtl" ? "rtl" : "ltr"
-      const state = wideContentScrollState(
-        target.scrollLeft,
-        target.clientWidth,
-        target.scrollWidth,
-        direction,
-      )
-
-      target.classList.toggle("wide-content-scroll", state.overflowing || hadClass)
-      target.toggleAttribute("data-scroll-before", state.before)
-      target.toggleAttribute("data-scroll-after", state.after)
-      if (state.overflowing) {
-        if (originalTabIndex === null) target.tabIndex = 0
-        if (originalLabel === null) target.setAttribute("aria-label", label)
-      } else {
-        restoreAccessibility()
-      }
+    const item = {
+      target,
+      originalTabIndex,
+      originalLabel,
+      hadClass,
+      label,
+      restoreAccessibility,
     }
+    const updateSingle = () => applyItem(item, measureItem(item))
 
-    updates.push(update)
-    target.addEventListener("scroll", update, { passive: true })
+    items.push(item)
+    target.addEventListener("scroll", updateSingle, { passive: true })
     resizeObserver?.observe(target)
     if (target.firstElementChild) resizeObserver?.observe(target.firstElementChild)
-    update()
 
     cleanups.push(() => {
-      target.removeEventListener("scroll", update)
+      target.removeEventListener("scroll", updateSingle)
       target.removeAttribute("data-scroll-before")
       target.removeAttribute("data-scroll-after")
       if (!hadClass) target.classList.remove("wide-content-scroll")
       restoreAccessibility()
     })
   }
+
+  updateAll()
 
   window.addEventListener("resize", updateAll)
   cleanupCurrentWideContentScroll = () => {

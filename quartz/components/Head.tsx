@@ -96,48 +96,17 @@ export default (() => {
 
     const usesCustomOgImage = ctx.cfg.plugins.emitters.some((e) => e.name === "CustomOgImages")
     const ogImageDefaultPath = encodeMetaUrl(`https://${cfg.baseUrl}/static/og-image.png`)
-    const readerModePersistenceScript = `
-      (() => {
-        const storageKey = "reader-mode"
-
-        const applyStoredReaderMode = () => {
-          try {
-            const enabled = window.localStorage.getItem(storageKey) === "true"
-            document.documentElement.setAttribute("reader-mode", enabled ? "on" : "off")
-          } catch {}
-        }
-
-        const bindReaderModeToggle = () => {
-          const toggle = document.querySelector(".readermode")
-          if (!(toggle instanceof HTMLElement) || toggle.dataset.persistenceBound === "true") {
-            return
-          }
-
-          toggle.dataset.persistenceBound = "true"
-          toggle.addEventListener("click", () => {
-            window.setTimeout(() => {
-              try {
-                const enabled = document.documentElement.getAttribute("reader-mode") === "on"
-                window.localStorage.setItem(storageKey, String(enabled))
-              } catch {}
-            }, 0)
-          })
-        }
-
-        const syncReaderMode = () => {
-          applyStoredReaderMode()
-          bindReaderModeToggle()
-        }
-
-        document.addEventListener("nav", syncReaderMode)
-        document.addEventListener("DOMContentLoaded", syncReaderMode)
-        syncReaderMode()
-      })()
-    `
 
     const coreStylesheet = css[0]?.content
     const coreScript = js.find(
       (r) => r.loadTime === "beforeDOMReady" && r.contentType === "external",
+    )
+    const postscriptModule = js.find(
+      (r) =>
+        r.loadTime === "afterDOMReady" &&
+        r.contentType === "external" &&
+        r.moduleType === "module" &&
+        /(?:^|\/)postscript(?:-[a-f0-9]+)?\.js$/i.test(r.src),
     )
 
     return (
@@ -148,17 +117,37 @@ export default (() => {
         {coreScript && coreScript.contentType === "external" && (
           <link rel="preload" href={coreScript.src} as="script" />
         )}
+        {postscriptModule && postscriptModule.contentType === "external" && (
+          <link rel="modulepreload" href={postscriptModule.src} />
+        )}
         {cfg.theme.cdnCaching && cfg.theme.fontOrigin === "googleFonts" && (
           <>
             <link rel="preconnect" href="https://fonts.googleapis.com" />
-            <link rel="preconnect" href="https://fonts.gstatic.com" />
-            <link rel="stylesheet" href={googleFontHref(cfg.theme)} />
+            <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+            <link
+              rel="stylesheet"
+              href={googleFontHref(cfg.theme)}
+              media="print"
+              data-async-stylesheet="true"
+              data-persist="true"
+            />
             {cfg.theme.typography.title && (
-              <link rel="stylesheet" href={googleFontSubsetHref(cfg.theme, cfg.pageTitle)} />
+              <link
+                rel="stylesheet"
+                href={googleFontSubsetHref(cfg.theme, cfg.pageTitle)}
+                media="print"
+                data-async-stylesheet="true"
+                data-persist="true"
+              />
             )}
+            <noscript>
+              <link rel="stylesheet" href={googleFontHref(cfg.theme)} />
+              {cfg.theme.typography.title && (
+                <link rel="stylesheet" href={googleFontSubsetHref(cfg.theme, cfg.pageTitle)} />
+              )}
+            </noscript>
           </>
         )}
-        <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossOrigin="anonymous" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
         <meta name="og:site_name" content={cfg.pageTitle}></meta>
@@ -202,7 +191,6 @@ export default (() => {
           const headNode = typeof resource === "function" ? resource(fileData) : resource
           return normalizeHeadMetaUrls(headNode)
         })}
-        <script dangerouslySetInnerHTML={{ __html: readerModePersistenceScript }}></script>
       </head>
     )
   }

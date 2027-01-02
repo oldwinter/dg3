@@ -25,11 +25,18 @@ export type CSSResource = {
 
 export function JSResourceToScriptElement(resource: JSResource, preserve?: boolean): JSX.Element {
   const scriptType = resource.moduleType ?? "application/javascript"
-  const spaPreserve = preserve ?? resource.spaPreserve
+  const spaPreserve = resource.spaPreserve ?? preserve
 
   if (resource.contentType === "external") {
+    const shouldDefer = resource.loadTime === "afterDOMReady" && resource.moduleType !== "module"
     return (
-      <script key={resource.src} src={resource.src} type={scriptType} data-persist={spaPreserve} />
+      <script
+        key={resource.src}
+        src={resource.src}
+        type={scriptType}
+        defer={shouldDefer || undefined}
+        data-persist={spaPreserve || undefined}
+      />
     )
   } else {
     const content = resource.script
@@ -37,7 +44,7 @@ export function JSResourceToScriptElement(resource: JSResource, preserve?: boole
       <script
         key={randomUUID()}
         type={scriptType}
-        data-persist={spaPreserve}
+        data-persist={spaPreserve || undefined}
         dangerouslySetInnerHTML={{ __html: content }}
       ></script>
     )
@@ -45,7 +52,7 @@ export function JSResourceToScriptElement(resource: JSResource, preserve?: boole
 }
 
 export function CSSResourceToStyleElement(resource: CSSResource, preserve?: boolean): JSX.Element {
-  const spaPreserve = preserve ?? resource.spaPreserve
+  const spaPreserve = resource.spaPreserve ?? preserve
   if (resource.inline ?? false) {
     return <style dangerouslySetInnerHTML={{ __html: resource.content }} />
   } else {
@@ -55,7 +62,7 @@ export function CSSResourceToStyleElement(resource: CSSResource, preserve?: bool
         href={resource.content}
         rel="stylesheet"
         type="text/css"
-        data-persist={spaPreserve}
+        data-persist={spaPreserve || undefined}
       />
     )
   }

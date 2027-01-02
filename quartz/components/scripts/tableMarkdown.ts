@@ -111,13 +111,29 @@ function initializeTableMarkdown() {
   const labels = tableMarkdownLabels(document.body.dataset)
   if (labels === undefined) return
 
+  const isCopyableTable = (table) => {
+    const firstRow = table.rows.item(0)
+    if (
+      table.rows.length < 2 ||
+      firstRow === null ||
+      !Array.from(firstRow.cells).some((cell) => cell.tagName === "TH")
+    ) {
+      return false
+    }
+    for (const row of Array.from(table.rows)) {
+      for (const cell of Array.from(row.cells)) {
+        if (cell.rowSpan > 1) return false
+      }
+    }
+    return true
+  }
+
   const cleanups = []
   const tables = document.querySelectorAll("article .table-container > table")
   for (const table of tables) {
     if (!(table instanceof HTMLTableElement) || table.closest("blockquote.transclude")) continue
-    const markdown = tableElementToMarkdown(table)
     const container = table.parentElement
-    if (markdown === undefined || container === null) continue
+    if (container === null || !isCopyableTable(table)) continue
 
     const action = document.createElement("div")
     action.className = "table-markdown-action"
@@ -149,7 +165,8 @@ function initializeTableMarkdown() {
       }
     }
     const copyTable = async () => {
-      if (!navigator.clipboard) {
+      const markdown = tableElementToMarkdown(table)
+      if (!navigator.clipboard || markdown === undefined) {
         setState("failed")
         return
       }
