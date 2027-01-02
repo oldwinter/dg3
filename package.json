@@ -18,6 +18,10 @@
     "check": "tsc --noEmit && npx prettier . --check",
     "format": "npx prettier . --write",
     "test": "tsx --test",
+    "test:e2e": "node scripts/run-e2e.mjs run --strict-cache",
+    "test:e2e:list": "node scripts/run-e2e.mjs list",
+    "test:e2e:smoke": "node scripts/run-e2e.mjs run --tag smoke --strict-cache",
+    "test:e2e:explore": "node scripts/run-e2e.mjs explore",
     "profile": "0x -D prof ./quartz/bootstrap-cli.mjs build --concurrency=1",
     "install-plugins": "npx tsx ./quartz/plugins/loader/install-plugins.ts",
     "guard:source": "node scripts/prepublish-guard.mjs source",
@@ -124,6 +128,8 @@
     "yargs": "^18.0.0"
   },
   "devDependencies": {
+    "@e2e-dev/acp": "0.1.5",
+    "@e2e-dev/web": "0.17.2",
     "@quartz-community/types": "^0.3.0",
     "@quartz-community/utils": "^0.1.0",
     "@types/hast": "^3.0.4",
@@ -133,6 +139,7 @@
     "@types/source-map-support": "^0.5.10",
     "@types/ws": "^8.18.1",
     "@types/yargs": "^17.0.35",
+    "e2e": "0.26.1",
     "esbuild": "^0.28.2",
     "prettier": "^3.8.1",
     "tsx": "^4.23.13",

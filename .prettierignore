@@ -5,6 +5,7 @@ content
 **/dist
 external-plugins
 .vscode
+.e2e
 *.base
 *.canvas
 *.md

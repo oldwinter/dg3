@@ -1,0 +1,103 @@
+name: E2E
+
+on:
+  pull_request:
+    branches:
+      - v5
+  push:
+    branches:
+      - v5
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    name: E2E (Chromium, strict-cache)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: "true"
+      E2E_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26.8.1
+
+      - name: Setup npm
+        run: npm install --global npm@12.0.2
+
+      - name: Cache npm dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+
+      - name: Cache Quartz plugins
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .quartz/plugins
+          key: ${{ runner.os }}-plugins-${{ hashFiles('quartz.config.yaml', 'package-lock.json', 'local-plugins/**/package-lock.json', 'external-plugins/**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-plugins-
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check garden publication policy
+        run: npm run guard:source
+
+      - name: Install Quartz plugins
+        run: npm run install-plugins
+
+      - name: Build garden site
+        run: node scripts/build-garden.mjs && npm run guard:output
+
+      - name: Install Chromium for @e2e-dev/web
+        run: npx --no-install e2e-web install chromium --with-deps
+
+      - name: Check E2E setup and list tests
+        run: |
+          npx --no-install e2e doctor
+          npx --no-install e2e list
+
+      - name: Run E2E tests (zero-model strict-cache)
+        run: npx --no-install e2e run --strict-cache --reporter list,junit
+
+      - name: Upload E2E report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-report
+          path: |
+            .e2e/report.json
+            .e2e/junit.xml
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload E2E failure artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-results
+          path: .e2e/results
+          if-no-files-found: ignore
+          retention-days: 7
