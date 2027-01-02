@@ -1,6 +1,8 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
+import vm from "node:vm"
 import {
+  filterPageSpecificResources,
   pageResources,
   readLaterTriggerLabels,
   readingTrailTriggerLabels,
@@ -368,5 +370,84 @@ describe("pageResources", () => {
       !inlineJsServe.script.includes("/quartz/static/contentIndex.json"),
       `expected contentIndex fetch without /quartz/ prefix in serve mode, got: ${inlineJsServe.script}`,
     )
+  })
+
+  test("fetchData defers network fetch until awaited and caches the single promise", async () => {
+    const res = pageResources("." as FullSlug, emptyResources)
+    const inlineJs = res.js.find((j) => j.contentType === "inline" && "script" in j)
+    assert.ok(inlineJs && "script" in inlineJs)
+
+    let fetchCalls = 0
+    const sandbox: Record<string, unknown> = {
+      fetch: async (url: string) => {
+        fetchCalls++
+        return { json: async () => ({ index: { url } }) }
+      },
+    }
+    const ctx = vm.createContext(sandbox)
+    const value = vm.runInContext(`${inlineJs.script}; fetchData`, ctx) as PromiseLike<unknown>
+    assert.equal(fetchCalls, 0, "evaluating <head> script must not eagerly fetch contentIndex.json")
+
+    const [first, second] = await Promise.all([Promise.resolve(value), Promise.resolve(value)])
+    assert.equal(fetchCalls, 1, "multiple consumers must share a single contentIndex fetch")
+    assert.deepEqual(first, { index: { url: "./static/contentIndex.json" } })
+    assert.deepEqual(second, first)
+  })
+
+  test("filterPageSpecificResources strips KaTeX CDN assets on non-math pages and keeps them on math pages", () => {
+    const resources: StaticResources = {
+      css: [
+        { content: "./index-abc.css" },
+        { content: "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" },
+      ],
+      js: [
+        {
+          src: "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/copy-tex.min.js",
+          loadTime: "afterDOMReady",
+          contentType: "external",
+        },
+        {
+          src: "./postscript-abc.js",
+          loadTime: "afterDOMReady",
+          moduleType: "module",
+          contentType: "external",
+        },
+      ],
+      additionalHead: [],
+    }
+
+    const plainRoot: Root = {
+      type: "root",
+      children: [
+        {
+          type: "element",
+          tagName: "p",
+          properties: {},
+          children: [{ type: "text", value: "No math" }],
+        },
+      ],
+    }
+    const filteredPlain = filterPageSpecificResources(plainRoot, resources)
+    assert.deepEqual(
+      filteredPlain.css.map((c) => c.content),
+      ["./index-abc.css"],
+    )
+    assert.equal(filteredPlain.js.length, 1)
+
+    const mathRoot: Root = {
+      type: "root",
+      children: [
+        {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["katex"] },
+          children: [{ type: "text", value: "E=mc^2" }],
+        },
+      ],
+    }
+    const filteredMath = filterPageSpecificResources(mathRoot, resources)
+    assert.equal(filteredMath.css.length, 2)
+    assert.equal(filteredMath.css[1]?.spaPreserve, false)
+    assert.equal(filteredMath.js.length, 2)
   })
 })

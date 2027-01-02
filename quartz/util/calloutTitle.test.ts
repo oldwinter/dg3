@@ -41,4 +41,20 @@ describe("stripCalloutTitleContinuationsInMarkdown", () => {
   test("empty title leftover slash becomes default-title case", () => {
     assert.equal(stripCalloutTitleContinuationsInMarkdown("> [!INFO]\\"), "> [!INFO]")
   })
+
+  test("preserves callout examples inside fenced code blocks, literal escaped backslashes, and handles lone CR", () => {
+    const fenced = "```markdown\n> [!NOTE] Example\\\n> body\n```\n> [!NOTE] Real\\\n> body"
+    assert.equal(
+      stripCalloutTitleContinuationsInMarkdown(fenced),
+      "```markdown\n> [!NOTE] Example\\\n> body\n```\n> [!NOTE] Real\n> body",
+    )
+    assert.equal(
+      stripCalloutTitleContinuationsInMarkdown("> [!NOTE] Path\\\\"),
+      "> [!NOTE] Path\\\\",
+    )
+    assert.equal(
+      stripCalloutTitleContinuationsInMarkdown("> [!NOTE] CR\\\r> body"),
+      "> [!NOTE] CR\r> body",
+    )
+  })
 })

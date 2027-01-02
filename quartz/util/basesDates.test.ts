@@ -178,4 +178,17 @@ describe("formatBasesDatesInHtml", () => {
       "2025-05-21T01:00:00.000Z",
     ])
   })
+
+  test("updates td[data-value] even when whitespace surrounds the inner code element", () => {
+    const html = [
+      '<div class="bases-page"><table class="bases-table"><tbody>',
+      '<tr><td data-value="&quot;2024-10-30T00:00:00.000Z&quot;">\n  <code>&quot;2024-10-30T00:00:00.000Z&quot;</code>\n</td></tr>',
+      "</tbody></table></div>",
+    ].join("")
+
+    const out = formatBasesDatesInHtml(html)
+    assert.ok(out.includes('<td data-value="2024-10-30T00:00:00.000Z">'))
+    assert.ok(out.includes('<time datetime="2024-10-30T00:00:00.000Z">2024-10-30</time>'))
+    assert.doesNotMatch(out, /data-value="&quot;/)
+  })
 })

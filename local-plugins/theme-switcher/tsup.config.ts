@@ -25,7 +25,6 @@ export default defineConfig({
   treeshake: true,
   target: "es2022",
   splitting: false,
-  noExternal: [/.*/],
   external: [...SINGLETON_EXTERNALS],
   outDir: "dist",
   platform: "node",

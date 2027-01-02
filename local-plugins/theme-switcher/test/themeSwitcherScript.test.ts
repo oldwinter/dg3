@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 import vm from "node:vm"
 
@@ -306,4 +307,91 @@ test("themeSwitcher script treats quote and statement characters in defaultPrese
 
   // Then
   assert.equal(Reflect.get(globalThis, "__themeSwitcherDefaultInjected"), undefined)
+})
+
+test("themeSwitcher script survives throwing localStorage without disabling controls", (t) => {
+  const savedDescriptors = new Map(
+    [
+      "window",
+      "document",
+      "localStorage",
+      "CustomEvent",
+      "HTMLSelectElement",
+      "HTMLButtonElement",
+    ].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  )
+  t.after(() => {
+    for (const [key, descriptor] of savedDescriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete (globalThis as Record<string, unknown>)[key]
+    }
+  })
+
+  const { select, shuffleButton, makeEvent } = resetDom()
+  const throwingStorage = {
+    getItem() {
+      throw new Error("SecurityError: storage blocked")
+    },
+    setItem() {
+      throw new Error("QuotaExceededError: storage blocked")
+    },
+  }
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: throwingStorage })
+  Object.defineProperty(window, "localStorage", { configurable: true, value: throwingStorage })
+
+  assert.doesNotThrow(() => runThemeSwitcherScript())
+  assert.equal(document.documentElement.dataset["themePreset"], "linear")
+  assert.equal(shuffleButton.disabled, false)
+
+  select.value = "vercel"
+  assert.doesNotThrow(() => select.dispatchEvent(makeEvent("change")))
+  assert.equal(document.documentElement.dataset["themePreset"], "vercel")
+})
+
+test("themeSwitcher script handles String.replace $-patterns in storageKey and clamps unknown defaultPreset", (t) => {
+  const savedDescriptors = new Map(
+    [
+      "window",
+      "document",
+      "localStorage",
+      "CustomEvent",
+      "HTMLSelectElement",
+      "HTMLButtonElement",
+    ].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  )
+  t.after(() => {
+    for (const [key, descriptor] of savedDescriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete (globalThis as Record<string, unknown>)[key]
+    }
+  })
+
+  const { storage } = resetDom()
+  const dollarStorageKey = "theme$'key$$value$&"
+  const Component = ThemeSwitcher({
+    defaultPreset: "nonexistent-preset",
+    storageKey: dollarStorageKey,
+  })
+
+  assert.doesNotThrow(() => new Function(String(Component.beforeDOMLoaded)))
+  assert.doesNotThrow(() => new Function(String(Component.afterDOMLoaded)))
+
+  runThemeSwitcherScript({
+    defaultPreset: "nonexistent-preset",
+    storageKey: dollarStorageKey,
+  })
+  assert.equal(document.documentElement.dataset["themePreset"], "linear")
+  assert.equal(storage.getItem(dollarStorageKey), "linear")
+})
+
+test("theme-switcher dist keeps preact/jsx-runtime external instead of bundling a private Preact copy", () => {
+  for (const rel of ["../dist/index.js", "../dist/components/index.js"]) {
+    const bundle = readFileSync(new URL(rel, import.meta.url), "utf8")
+    assert.match(
+      bundle,
+      /from\s+["']preact\/jsx-runtime["']/,
+      `${rel} must import preact/jsx-runtime`,
+    )
+    assert.doesNotMatch(bundle, /preact\/jsx-runtime\/dist/, `${rel} must not inline-bundle Preact`)
+  }
 })

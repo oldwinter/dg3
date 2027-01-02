@@ -3,12 +3,7 @@ import type {
   QuartzComponentConstructor,
   QuartzComponentProps,
 } from "@quartz-community/types"
-import {
-  buildThemePresetCss,
-  THEME_PRESET_IDS,
-  THEME_PRESETS,
-  type CanonicalThemePreset,
-} from "../themes"
+import { buildThemePresetCss, THEME_PRESET_IDS, THEME_PRESETS } from "../themes"
 import { i18n } from "../i18n"
 import themeSwitcherScriptTemplate from "./scripts/themeSwitcher.inline.ts?raw"
 import styles from "./styles/themeSwitcher.scss"
@@ -24,17 +19,20 @@ type NormalizedThemeSwitcherOptions = {
 }
 
 function normalizeOptions(options?: ThemeSwitcherOptions): NormalizedThemeSwitcherOptions {
+  const candidatePreset = options?.defaultPreset ?? "linear"
   return {
-    defaultPreset: options?.defaultPreset ?? "linear",
+    defaultPreset: THEME_PRESET_IDS.includes(candidatePreset as (typeof THEME_PRESET_IDS)[number])
+      ? candidatePreset
+      : "linear",
     storageKey: options?.storageKey ?? "themePreset",
   }
 }
 
 function buildScript(options: NormalizedThemeSwitcherOptions): string {
   return themeSwitcherScriptTemplate
-    .replace("__THEME_SWITCHER_PRESETS__", JSON.stringify(THEME_PRESET_IDS))
-    .replace('"__THEME_SWITCHER_DEFAULT__"', JSON.stringify(options.defaultPreset))
-    .replace('"__THEME_SWITCHER_STORAGE_KEY__"', JSON.stringify(options.storageKey))
+    .replace("__THEME_SWITCHER_PRESETS__", () => JSON.stringify(THEME_PRESET_IDS))
+    .replace('"__THEME_SWITCHER_DEFAULT__"', () => JSON.stringify(options.defaultPreset))
+    .replace('"__THEME_SWITCHER_STORAGE_KEY__"', () => JSON.stringify(options.storageKey))
 }
 
 function buildBeforeScript(options: NormalizedThemeSwitcherOptions): string {
@@ -42,11 +40,16 @@ function buildBeforeScript(options: NormalizedThemeSwitcherOptions): string {
   const presets = ${JSON.stringify(THEME_PRESET_IDS)};
   const defaultPreset = ${JSON.stringify(options.defaultPreset)};
   const storageKey = ${JSON.stringify(options.storageKey)};
-  const storedPreset = localStorage.getItem(storageKey);
+  let storedPreset = null;
+  try {
+    storedPreset = localStorage.getItem(storageKey);
+  } catch {}
   const preset = presets.includes(storedPreset) ? storedPreset : defaultPreset;
   document.documentElement.dataset.themePreset = preset;
   if (storedPreset !== preset) {
-    localStorage.setItem(storageKey, preset);
+    try {
+      localStorage.setItem(storageKey, preset);
+    } catch {}
   }
 })();`
 }

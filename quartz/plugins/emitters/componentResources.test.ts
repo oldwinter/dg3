@@ -1,6 +1,15 @@
 import assert from "node:assert"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path, { join } from "node:path"
 import { readFile } from "node:fs/promises"
 import test, { describe } from "node:test"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import esbuild from "esbuild"
+import { sassPlugin } from "esbuild-sass-plugin"
+import { resolveBuildTheme } from "../../util/themePresets"
+import type { BuildCtx } from "../../util/ctx"
+import type { StaticResources } from "../../util/resources"
 
 describe("componentResources", () => {
   test("includes reader controls before SPA navigation is initialized", () => {
@@ -272,5 +281,130 @@ describe("componentResources", () => {
       assert.ok(scriptIndex < spaBranchIndex)
       assert.ok(styleIndex < spaBranchIndex)
     })
+  })
+
+  test("emits a single consolidated CSS file and single minified postscript in production mode", async (t) => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "dg3-comp-res-"))
+    const cacheDir = fileURLToPath(new URL("../../.quartz-cache", import.meta.url))
+    mkdirSync(cacheDir, { recursive: true })
+    const bundlePath = join(cacheDir, `componentResources.test.${process.pid}.${Date.now()}.mjs`)
+    t.after(() => {
+      rmSync(tmpRoot, { recursive: true, force: true })
+      rmSync(bundlePath, { force: true })
+    })
+    const outDir = join(tmpRoot, "public")
+    const entryPath = fileURLToPath(new URL("./componentResources.ts", import.meta.url))
+
+    await esbuild.build({
+      entryPoints: [entryPath],
+      outfile: bundlePath,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      packages: "external",
+      plugins: [
+        sassPlugin({ type: "css-text", cssImports: true }),
+        {
+          name: "inline-script-loader",
+          setup(build) {
+            build.onLoad({ filter: /\.inline\.(ts|js)$/ }, async (args) => {
+              let text = await readFile(args.path, "utf8")
+              text = text.replace("export default", "").replace("export", "")
+              const transpiled = await esbuild.build({
+                stdin: {
+                  contents: text,
+                  loader: "ts",
+                  resolveDir: path.dirname(args.path),
+                  sourcefile: args.path,
+                },
+                write: false,
+                bundle: true,
+                minify: true,
+                platform: "browser",
+                format: "esm",
+              })
+              return { contents: transpiled.outputFiles[0].text, loader: "text" }
+            })
+          },
+        },
+      ],
+    })
+
+    const { ComponentResources } = (await import(pathToFileURL(bundlePath).href)) as {
+      ComponentResources: () => {
+        emit: (
+          ctx: BuildCtx,
+          content: unknown[],
+          resources: StaticResources,
+        ) => AsyncGenerator<string> | Promise<string[]>
+      }
+    }
+
+    const ctx = {
+      argv: { output: outDir, serve: false },
+      cfg: {
+        configuration: {
+          pageTitle: "Test Garden",
+          baseUrl: "garden.oldwinter.top",
+          enableSPA: false,
+          enablePopovers: true,
+          analytics: null,
+          theme: resolveBuildTheme({}),
+        },
+        plugins: {
+          emitters: [],
+          transformers: [],
+          filters: [],
+          pageTypes: [],
+        },
+      },
+    } as unknown as BuildCtx
+
+    const resources: StaticResources = {
+      css: [{ content: '@charset "UTF-8"; .plugin-inline { color: red; }', inline: true }],
+      js: [
+        { script: "window.__pluginHook = 1;", loadTime: "afterDOMReady", contentType: "inline" },
+      ],
+      additionalHead: [],
+    }
+
+    const plugin = ComponentResources()
+    const emitted: string[] = []
+    const stream = plugin.emit(ctx, [], resources)
+    if (Symbol.asyncIterator in stream) {
+      for await (const fp of stream) {
+        emitted.push(fp.replaceAll("\\", "/"))
+      }
+    } else {
+      emitted.push(...(await stream).map((fp) => fp.replaceAll("\\", "/")))
+    }
+
+    const cssFiles = emitted.filter((f) => f.endsWith(".css"))
+    const scriptChunks = emitted.filter((f) => f.includes("static/scripts/script-"))
+    assert.equal(
+      cssFiles.length,
+      1,
+      `expected 1 consolidated CSS file, got: ${cssFiles.join(", ")}`,
+    )
+    assert.equal(
+      scriptChunks.length,
+      0,
+      "production build must not split postscript into script-* chunks",
+    )
+    assert.equal(ctx.componentCssMap?.size, 0)
+    assert.equal(ctx.extractedInlineResources?.get(resources.css[0].content), "")
+
+    const cssText = readFileSync(cssFiles[0], "utf8")
+    assert.ok(cssText.includes(".plugin-inline"))
+    assert.doesNotMatch(cssText, /@charset/i)
+
+    const prescriptPath = join(outDir, ctx.hashedResourceNames!["prescript.js"])
+    const postscriptPath = join(outDir, ctx.hashedResourceNames!["postscript.js"])
+    const prescriptText = readFileSync(prescriptPath, "utf8")
+    const postscriptText = readFileSync(postscriptPath, "utf8")
+    assert.doesNotThrow(() => new Function(prescriptText))
+    assert.doesNotThrow(() => new Function(postscriptText))
+    assert.match(prescriptText, /data-async-stylesheet/)
+    assert.match(prescriptText, /reader-mode/)
   })
 })

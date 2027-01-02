@@ -1,3 +1,5 @@
+import { jsxs, jsx } from 'preact/jsx-runtime';
+
 // src/themes.ts
 var REQUIRED_THEME_TOKEN_KEYS = [
   "light",
@@ -368,19 +370,19 @@ function hexToHsl(hex) {
     return { h: 0, s: 0, l: 0 };
   }
   const value = hex.slice(1);
-  const r2 = Number.parseInt(value.slice(0, 2), 16) / 255;
-  const g2 = Number.parseInt(value.slice(2, 4), 16) / 255;
-  const b2 = Number.parseInt(value.slice(4, 6), 16) / 255;
-  const max = Math.max(r2, g2, b2);
-  const min = Math.min(r2, g2, b2);
-  const l2 = (max + min) / 2;
+  const r = Number.parseInt(value.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(value.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(value.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
   if (max === min) {
-    return { h: 0, s: 0, l: Math.round(l2 * 100) };
+    return { h: 0, s: 0, l: Math.round(l * 100) };
   }
   const delta = max - min;
-  const s2 = l2 > 0.5 ? delta / (2 - max - min) : delta / (max + min);
-  const h2 = hueFromRgbMax({ r: r2, g: g2, b: b2, max, delta });
-  return { h: Math.round(h2 * 360), s: Math.round(s2 * 100), l: Math.round(l2 * 100) };
+  const s = l > 0.5 ? delta / (2 - max - min) : delta / (max + min);
+  const h = hueFromRgbMax({ r, g, b, max, delta });
+  return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
 }
 function validateThemeCatalog(presets) {
   const errors = [];
@@ -424,14 +426,14 @@ var ThemeCatalogError = class extends Error {
   }
 };
 function hueFromRgbMax(values) {
-  const { r: r2, g: g2, b: b2, max, delta } = values;
-  if (max === r2) {
-    return ((g2 - b2) / delta + (g2 < b2 ? 6 : 0)) / 6;
+  const { r, g, b, max, delta } = values;
+  if (max === r) {
+    return ((g - b) / delta + (g < b ? 6 : 0)) / 6;
   }
-  if (max === g2) {
-    return ((b2 - r2) / delta + 2) / 6;
+  if (max === g) {
+    return ((b - r) / delta + 2) / 6;
   }
-  return ((r2 - g2) / delta + 4) / 6;
+  return ((r - g) / delta + 4) / 6;
 }
 function addUniqueValueError(errors, seen, value, label) {
   if (seen.has(value)) {
@@ -516,51 +518,35 @@ function i18n(locale) {
 }
 
 // src/components/scripts/themeSwitcher.inline.ts?raw
-var themeSwitcher_inline_default = ';(() => {\n  const presets = __THEME_SWITCHER_PRESETS__\n  const defaultPreset = "__THEME_SWITCHER_DEFAULT__"\n  const storageKey = "__THEME_SWITCHER_STORAGE_KEY__"\n  const controlSelector = "[data-theme-switcher]"\n  const shuffleSelector = "[data-theme-shuffle]"\n  const changeHandlerProperty = "__themeSwitcherChangeHandler"\n  const shuffleHandlerProperty = "__themeSwitcherShuffleHandler"\n  const isValidPreset = (preset) => presets.includes(preset)\n  const readPreset = () => {\n    const storedPreset = localStorage.getItem(storageKey)\n    const preset = isValidPreset(storedPreset) ? storedPreset : defaultPreset\n    document.documentElement.dataset.themePreset = preset\n    if (storedPreset !== preset) {\n      localStorage.setItem(storageKey, preset)\n    }\n    return preset\n  }\n  const syncControls = (preset) => {\n    for (const control of document.querySelectorAll(controlSelector)) {\n      if (control instanceof HTMLSelectElement && control.value !== preset) {\n        control.value = preset\n      }\n    }\n  }\n  const applyPreset = (preset, dispatchChange) => {\n    document.documentElement.dataset.themePreset = preset\n    localStorage.setItem(storageKey, preset)\n    syncControls(preset)\n    if (dispatchChange) {\n      document.dispatchEvent(new CustomEvent("themepresetchange", { detail: { preset } }))\n    }\n  }\n  const setupThemeSwitcher = () => {\n    const preset = readPreset()\n    syncControls(preset)\n    for (const control of document.querySelectorAll(controlSelector)) {\n      if (!(control instanceof HTMLSelectElement)) {\n        continue\n      }\n      const existing = control[changeHandlerProperty]\n      if (existing) {\n        control.removeEventListener("change", existing)\n      }\n      const handler = () => {\n        const selectedPreset = isValidPreset(control.value) ? control.value : defaultPreset\n        applyPreset(selectedPreset, true)\n      }\n      control[changeHandlerProperty] = handler\n      control.addEventListener("change", handler)\n      window.addCleanup?.(() => control.removeEventListener("change", handler))\n    }\n    for (const control of document.querySelectorAll(shuffleSelector)) {\n      if (!(control instanceof HTMLButtonElement)) {\n        continue\n      }\n      const existing = control[shuffleHandlerProperty]\n      if (existing) {\n        control.removeEventListener("click", existing)\n      }\n      const handler = () => {\n        const renderedPreset = document.documentElement.dataset.themePreset\n        const currentPreset = isValidPreset(renderedPreset) ? renderedPreset : readPreset()\n        const alternatives = presets.filter((preset) => preset !== currentPreset)\n        const selectedPreset = alternatives[Math.floor(Math.random() * alternatives.length)]\n        applyPreset(selectedPreset, true)\n      }\n      control[shuffleHandlerProperty] = handler\n      control.addEventListener("click", handler)\n      control.disabled = false\n      window.addCleanup?.(() => control.removeEventListener("click", handler))\n    }\n  }\n  readPreset()\n  setupThemeSwitcher()\n  document.addEventListener("nav", setupThemeSwitcher)\n  document.addEventListener("render", setupThemeSwitcher)\n})()\n';
+var themeSwitcher_inline_default = ';(() => {\n  const presets = __THEME_SWITCHER_PRESETS__\n  const defaultPreset = "__THEME_SWITCHER_DEFAULT__"\n  const storageKey = "__THEME_SWITCHER_STORAGE_KEY__"\n  const controlSelector = "[data-theme-switcher]"\n  const shuffleSelector = "[data-theme-shuffle]"\n  const changeHandlerProperty = "__themeSwitcherChangeHandler"\n  const shuffleHandlerProperty = "__themeSwitcherShuffleHandler"\n  const isValidPreset = (preset) => presets.includes(preset)\n  const readStorage = () => {\n    try {\n      return localStorage.getItem(storageKey)\n    } catch {\n      return null\n    }\n  }\n  const writeStorage = (preset) => {\n    try {\n      localStorage.setItem(storageKey, preset)\n    } catch {}\n  }\n  const readPreset = () => {\n    const storedPreset = readStorage()\n    const preset = isValidPreset(storedPreset) ? storedPreset : defaultPreset\n    document.documentElement.dataset.themePreset = preset\n    if (storedPreset !== preset) {\n      writeStorage(preset)\n    }\n    return preset\n  }\n  const syncControls = (preset) => {\n    for (const control of document.querySelectorAll(controlSelector)) {\n      if (control instanceof HTMLSelectElement && control.value !== preset) {\n        control.value = preset\n      }\n    }\n  }\n  const applyPreset = (preset, dispatchChange) => {\n    document.documentElement.dataset.themePreset = preset\n    writeStorage(preset)\n    syncControls(preset)\n    if (dispatchChange) {\n      document.dispatchEvent(new CustomEvent("themepresetchange", { detail: { preset } }))\n    }\n  }\n  const setupThemeSwitcher = () => {\n    const preset = readPreset()\n    syncControls(preset)\n    for (const control of document.querySelectorAll(controlSelector)) {\n      if (!(control instanceof HTMLSelectElement)) {\n        continue\n      }\n      const existing = control[changeHandlerProperty]\n      if (existing) {\n        control.removeEventListener("change", existing)\n      }\n      const handler = () => {\n        const selectedPreset = isValidPreset(control.value) ? control.value : defaultPreset\n        applyPreset(selectedPreset, true)\n      }\n      control[changeHandlerProperty] = handler\n      control.addEventListener("change", handler)\n      window.addCleanup?.(() => control.removeEventListener("change", handler))\n    }\n    for (const control of document.querySelectorAll(shuffleSelector)) {\n      if (!(control instanceof HTMLButtonElement)) {\n        continue\n      }\n      const existing = control[shuffleHandlerProperty]\n      if (existing) {\n        control.removeEventListener("click", existing)\n      }\n      const handler = () => {\n        const renderedPreset = document.documentElement.dataset.themePreset\n        const currentPreset = isValidPreset(renderedPreset) ? renderedPreset : readPreset()\n        const alternatives = presets.filter((preset) => preset !== currentPreset)\n        if (alternatives.length === 0) return\n        const selectedPreset = alternatives[Math.floor(Math.random() * alternatives.length)]\n        applyPreset(selectedPreset, true)\n      }\n      control[shuffleHandlerProperty] = handler\n      control.addEventListener("click", handler)\n      control.disabled = false\n      window.addCleanup?.(() => control.removeEventListener("click", handler))\n    }\n  }\n  readPreset()\n  setupThemeSwitcher()\n  document.addEventListener("nav", setupThemeSwitcher)\n  document.addEventListener("render", setupThemeSwitcher)\n})()\n';
 
 // src/components/styles/themeSwitcher.scss
 var themeSwitcher_default = '@charset "UTF-8";\n.theme-switcher {\n  --theme-switcher-size: 2rem;\n  --theme-switcher-radius: 6px;\n  --theme-switcher-border: color-mix(in srgb, var(--gray) 42%, transparent);\n  --theme-switcher-surface: var(--light);\n  --theme-switcher-surface-hover: var(--lightgray);\n  --theme-switcher-text: var(--dark);\n  --theme-switcher-focus: var(--secondary);\n  --theme-switcher-swatch-size: 0.75rem;\n  --theme-switcher-swatch-ring: color-mix(in srgb, var(--secondary) 36%, var(--light));\n  display: inline-flex;\n  align-items: center;\n  gap: 0.25rem;\n  box-sizing: border-box;\n  min-inline-size: var(--theme-switcher-size);\n  min-block-size: var(--theme-switcher-size);\n  margin: 0;\n}\n\n.theme-switcher-swatch {\n  position: absolute;\n  z-index: 1;\n  inline-size: var(--theme-switcher-swatch-size);\n  block-size: var(--theme-switcher-swatch-size);\n  margin-inline-start: 0.5rem;\n  border: 1px solid var(--theme-switcher-swatch-ring);\n  border-radius: 50%;\n  background: linear-gradient(135deg, var(--secondary), var(--tertiary)), var(--highlight);\n  pointer-events: none;\n}\n\n.theme-switcher-label {\n  position: absolute;\n  inline-size: 1px;\n  block-size: 1px;\n  overflow: hidden;\n  clip: rect(0 0 0 0);\n  white-space: nowrap;\n}\n\n.theme-switcher-select {\n  box-sizing: border-box;\n  inline-size: min(9rem, 38vw);\n  min-inline-size: var(--theme-switcher-size);\n  max-inline-size: 100%;\n  min-block-size: var(--theme-switcher-size);\n  padding: 0 1.5rem 0 1.625rem;\n  border: 1px solid var(--theme-switcher-border);\n  border-radius: var(--theme-switcher-radius);\n  color: var(--theme-switcher-text);\n  background-color: var(--theme-switcher-surface);\n  font: inherit;\n  line-height: 1.2;\n  cursor: pointer;\n  transition: background-color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out, color 120ms ease-out;\n}\n\n.theme-switcher-select:hover {\n  border-color: var(--theme-switcher-focus);\n  background-color: var(--theme-switcher-surface-hover);\n  color: var(--dark);\n}\n\n.theme-switcher-select:focus-visible {\n  outline: none;\n  border-color: var(--theme-switcher-focus);\n  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-switcher-focus) 28%, transparent);\n}\n\n.theme-switcher-select:disabled {\n  cursor: not-allowed;\n  opacity: 0.62;\n  color: var(--gray);\n  background-color: var(--lightgray);\n}\n\n.theme-switcher-shuffle {\n  display: inline-grid;\n  flex: 0 0 var(--theme-switcher-size);\n  place-items: center;\n  box-sizing: border-box;\n  inline-size: var(--theme-switcher-size);\n  block-size: var(--theme-switcher-size);\n  padding: 0;\n  border: 1px solid var(--theme-switcher-border);\n  border-radius: var(--theme-switcher-radius);\n  color: var(--theme-switcher-text);\n  background-color: var(--theme-switcher-surface);\n  font: inherit;\n  line-height: 1;\n  cursor: pointer;\n  transition: background-color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out, color 120ms ease-out, transform 120ms ease-out;\n}\n\n.theme-switcher-shuffle::before {\n  content: "\u21BB";\n  font-size: 1rem;\n  line-height: 1;\n}\n\n.theme-switcher-shuffle:hover {\n  border-color: var(--theme-switcher-focus);\n  color: var(--dark);\n  background-color: var(--theme-switcher-surface-hover);\n}\n\n.theme-switcher-shuffle:focus-visible {\n  outline: 2px solid var(--theme-switcher-focus);\n  outline-offset: 2px;\n  border-color: var(--theme-switcher-focus);\n}\n\n.theme-switcher-shuffle:active:not(:disabled) {\n  background-color: color-mix(in srgb, var(--theme-switcher-surface-hover) 72%, var(--theme-switcher-focus));\n  transform: scale(0.94);\n}\n\n.theme-switcher-shuffle:disabled {\n  cursor: not-allowed;\n  opacity: 0.62;\n  color: var(--gray);\n  background-color: var(--lightgray);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .theme-switcher-shuffle {\n    transition: none;\n  }\n  .theme-switcher-shuffle:active:not(:disabled) {\n    transform: none;\n  }\n}\n@media (max-width: 600px) {\n  .flex-component:has(.theme-switcher) {\n    gap: 0.25rem !important;\n  }\n  .theme-switcher {\n    gap: 0.125rem;\n  }\n  .theme-switcher-swatch {\n    display: none;\n  }\n  .theme-switcher-select {\n    inline-size: min(5rem, 19vw);\n    min-inline-size: var(--theme-switcher-size);\n    padding-inline-start: 0.25rem;\n    padding-inline-end: 0;\n    font-size: 0.8125rem;\n  }\n}\n@media (max-width: 340px) {\n  .flex-component:has(.theme-switcher) {\n    flex-wrap: wrap !important;\n  }\n  .flex-component:has(.theme-switcher) > div:has(> .theme-switcher) {\n    display: flex;\n    flex: 0 0 100% !important;\n    justify-content: flex-end;\n  }\n  .theme-switcher-select {\n    inline-size: 6rem;\n    font-size: 0.875rem;\n  }\n}';
-var l;
-l = { __e: function(n2, l2, u3, t2) {
-  for (var i2, r2, o2; l2 = l2.__; ) if ((i2 = l2.__c) && !i2.__) try {
-    if ((r2 = i2.constructor) && null != r2.getDerivedStateFromError && (i2.setState(r2.getDerivedStateFromError(n2)), o2 = i2.__d), null != i2.componentDidCatch && (i2.componentDidCatch(n2, t2 || {}), o2 = i2.__d), o2) return i2.__E = i2;
-  } catch (l3) {
-    n2 = l3;
-  }
-  throw n2;
-} }, "function" == typeof Promise ? Promise.prototype.then.bind(Promise.resolve()) : setTimeout, Math.random().toString(8);
-
-// node_modules/preact/jsx-runtime/dist/jsxRuntime.mjs
-var f2 = 0;
-function u2(e2, t2, n2, o2, i2, u3) {
-  t2 || (t2 = {});
-  var a2, c2, p2 = t2;
-  if ("ref" in p2) for (c2 in p2 = {}, t2) "ref" == c2 ? a2 = t2[c2] : p2[c2] = t2[c2];
-  var l2 = { type: e2, props: p2, key: n2, ref: a2, __k: null, __: null, __b: 0, __e: null, __c: null, constructor: void 0, __v: --f2, __i: -1, __u: 0, __source: i2, __self: u3 };
-  if ("function" == typeof e2 && (a2 = e2.defaultProps)) for (c2 in a2) void 0 === p2[c2] && (p2[c2] = a2[c2]);
-  return l.vnode && l.vnode(l2), l2;
-}
-
-// src/components/ThemeSwitcher.tsx
 function normalizeOptions(options) {
+  const candidatePreset = options?.defaultPreset ?? "linear";
   return {
-    defaultPreset: options?.defaultPreset ?? "linear",
+    defaultPreset: THEME_PRESET_IDS.includes(candidatePreset) ? candidatePreset : "linear",
     storageKey: options?.storageKey ?? "themePreset"
   };
 }
 function buildScript(options) {
-  return themeSwitcher_inline_default.replace("__THEME_SWITCHER_PRESETS__", JSON.stringify(THEME_PRESET_IDS)).replace('"__THEME_SWITCHER_DEFAULT__"', JSON.stringify(options.defaultPreset)).replace('"__THEME_SWITCHER_STORAGE_KEY__"', JSON.stringify(options.storageKey));
+  return themeSwitcher_inline_default.replace("__THEME_SWITCHER_PRESETS__", () => JSON.stringify(THEME_PRESET_IDS)).replace('"__THEME_SWITCHER_DEFAULT__"', () => JSON.stringify(options.defaultPreset)).replace('"__THEME_SWITCHER_STORAGE_KEY__"', () => JSON.stringify(options.storageKey));
 }
 function buildBeforeScript(options) {
   return `(() => {
   const presets = ${JSON.stringify(THEME_PRESET_IDS)};
   const defaultPreset = ${JSON.stringify(options.defaultPreset)};
   const storageKey = ${JSON.stringify(options.storageKey)};
-  const storedPreset = localStorage.getItem(storageKey);
+  let storedPreset = null;
+  try {
+    storedPreset = localStorage.getItem(storageKey);
+  } catch {}
   const preset = presets.includes(storedPreset) ? storedPreset : defaultPreset;
   document.documentElement.dataset.themePreset = preset;
   if (storedPreset !== preset) {
-    localStorage.setItem(storageKey, preset);
+    try {
+      localStorage.setItem(storageKey, preset);
+    } catch {}
   }
 })();`;
 }
@@ -569,10 +555,10 @@ var ThemeSwitcher = ((options) => {
   const Component = ({ displayClass, cfg }) => {
     const classes = displayClass ? `${displayClass} theme-switcher` : "theme-switcher";
     const translations2 = i18n(cfg?.locale);
-    return /* @__PURE__ */ u2("div", { class: classes, "data-theme-switcher-shell": true, children: [
-      /* @__PURE__ */ u2("span", { class: "theme-switcher-swatch", "aria-hidden": "true" }),
-      /* @__PURE__ */ u2("label", { class: "theme-switcher-label", for: "theme-switcher-select", children: translations2.label }),
-      /* @__PURE__ */ u2(
+    return /* @__PURE__ */ jsxs("div", { class: classes, "data-theme-switcher-shell": true, children: [
+      /* @__PURE__ */ jsx("span", { class: "theme-switcher-swatch", "aria-hidden": "true" }),
+      /* @__PURE__ */ jsx("label", { class: "theme-switcher-label", for: "theme-switcher-select", children: translations2.label }),
+      /* @__PURE__ */ jsx(
         "select",
         {
           id: "theme-switcher-select",
@@ -580,10 +566,10 @@ var ThemeSwitcher = ((options) => {
           "data-theme-switcher": true,
           "aria-label": translations2.presetLabel,
           name: "theme-preset",
-          children: THEME_PRESETS.map((preset) => /* @__PURE__ */ u2("option", { value: preset.id, selected: preset.id === scriptOptions.defaultPreset, children: preset.label }))
+          children: THEME_PRESETS.map((preset) => /* @__PURE__ */ jsx("option", { value: preset.id, selected: preset.id === scriptOptions.defaultPreset, children: preset.label }))
         }
       ),
-      /* @__PURE__ */ u2(
+      /* @__PURE__ */ jsx(
         "button",
         {
           type: "button",
