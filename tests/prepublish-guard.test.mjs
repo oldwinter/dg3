@@ -333,3 +333,106 @@ test("repository canvas allowlist is bounded (15-20), valid, and matches content
   const summary = checkSource(join(repoRoot, "content"), { requireAllAllowlisted: true })
   assert.equal(summary.canvases, allowlist.rawPaths.length)
 })
+
+test("loadCanvasAllowlist fails closed on traversal, percent-encoded traversal, malformed JSON, and restricted entries", (t) => {
+  const { root, put } = fixture(t)
+  assert.throws(
+    () => loadCanvasAllowlist({ allowlistPath: join(root, "does-not-exist.json") }),
+    /missing canvas allowlist/,
+  )
+  put("bad.json", "{ malformed")
+  assert.throws(
+    () => loadCanvasAllowlist({ allowlistPath: join(root, "bad.json") }),
+    /malformed canvas allowlist/,
+  )
+  for (const badEntry of [
+    "../escape.canvas",
+    "Atlas/%2e%2e/escape.canvas",
+    "Atlas\\back.canvas",
+    "/leading.canvas",
+    "Atlas/not-a-canvas.md",
+    "Spaces/Private/secret.canvas",
+  ]) {
+    assert.throws(() => loadCanvasAllowlist({ allowlist: [badEntry] }), /Publication blocked/)
+  }
+  put(
+    "bom.json",
+    `\uFEFF${JSON.stringify({ version: 1, canvases: ["Atlas/Canvas/Clean.canvas"] })}`,
+  )
+  const loaded = loadCanvasAllowlist({ allowlistPath: join(root, "bom.json") })
+  assert.deepEqual(loaded.rawPaths, ["Atlas/Canvas/Clean.canvas"])
+})
+
+test("checkNote trims draft/public strings, checks metadata.slug, and checkCanvas scans node.background", (t) => {
+  const { root, source, put } = fixture(t)
+  const allowlistPath = join(root, "canvas-allowlist.json")
+  const canvasPath = "Atlas/Canvas/Bg.canvas"
+  put("canvas-allowlist.json", JSON.stringify({ version: 1, canvases: [canvasPath] }))
+
+  for (const badFrontmatter of [
+    '---\npublish: true\ndraft: " true "\n---\nbody',
+    '---\npublish: true\npublic: " false "\n---\nbody',
+    "---\npublish: true\nslug: Spaces/Private/leaked\n---\nbody",
+  ]) {
+    put("content/index.md", badFrontmatter)
+    assert.throws(() => checkSource(source, { allowlistPath }), /Publication blocked/)
+  }
+
+  put("content/index.md", '---\npublish: "true"\n---\nPublic string flag')
+  put("content/assets/bg.png", "png-bytes")
+  put(
+    "content/" + canvasPath,
+    JSON.stringify({
+      nodes: [{ id: "g1", type: "group", label: "Group", background: "assets/bg.png" }],
+      edges: [],
+    }),
+  )
+  assert.equal(checkSource(source, { allowlistPath, requireAllAllowlisted: true }).canvases, 1)
+
+  for (const badBg of ["Spaces/Private/secret.png", "assets/missing.png", "../outside.png"]) {
+    put(
+      "content/" + canvasPath,
+      JSON.stringify({
+        nodes: [{ id: "g1", type: "group", label: "Group", background: badBg }],
+        edges: [],
+      }),
+    )
+    assert.throws(() => checkSource(source, { allowlistPath }), /Publication blocked/)
+  }
+})
+
+test("checkIndex and checkOutput reject malformed links/JSON without raw TypeError/SyntaxError and allow relative canvas links", (t) => {
+  const { root, output, put } = fixture(t)
+  const allowlistPath = join(root, "canvas-allowlist.json")
+  put(
+    "canvas-allowlist.json",
+    JSON.stringify({ version: 1, canvases: ["Atlas/Canvas/Personal Map.canvas"] }),
+  )
+
+  assert.throws(
+    () => checkIndex({ index: { links: {} } }, { allowlistPath }),
+    /Publication blocked: invalid index entry/,
+  )
+  assert.throws(
+    () => checkIndex({ index: { links: "not-an-array" } }, { allowlistPath }),
+    /Publication blocked: invalid index entry/,
+  )
+  assert.equal(
+    checkIndex(
+      {
+        "atlas/canvas/index": {
+          filePath: "Atlas/Canvas/index.md",
+          richContent: '<a href="./personal-map.canvas">Map</a>',
+        },
+      },
+      { allowlistPath },
+    ),
+    1,
+  )
+
+  put("public/static/contentIndex.json", "{ broken json")
+  assert.throws(
+    () => checkOutput(output, { allowlistPath }),
+    /Publication blocked: malformed content index/,
+  )
+})

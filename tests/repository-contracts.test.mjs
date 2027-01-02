@@ -109,3 +109,31 @@ test("Netlify Node and npm runtime versions satisfy package.json engines and pac
     `netlify.toml build.command must install npm@${netlifyNpmVersion} globally before invoking npx`,
   )
 })
+
+test("netlify.toml declares immutable caching for hashed bundles and baseline security headers", () => {
+  const netlifyToml = readFileSync(new URL("../netlify.toml", import.meta.url), "utf8")
+
+  for (const required of [
+    'X-Content-Type-Options = "nosniff"',
+    'Referrer-Policy = "strict-origin-when-cross-origin"',
+    'X-Frame-Options = "SAMEORIGIN"',
+    'Strict-Transport-Security = "max-age=31536000"',
+    'Cache-Control = "public, max-age=31536000, immutable"',
+    'for = "/index-*.css"',
+    'for = "/prescript-*.js"',
+    'for = "/postscript-*.js"',
+    'for = "/static/contentIndex.json"',
+    "stale-while-revalidate=",
+  ]) {
+    assert.ok(
+      netlifyToml.includes(required),
+      `netlify.toml missing required header rule: ${required}`,
+    )
+  }
+})
+
+test("quartz.config.yaml enables image lazyLoad and disables unconfigured Giscus comments", () => {
+  const config = readFileSync(new URL("../quartz.config.yaml", import.meta.url), "utf8")
+  assert.match(config, /@quartz-community\/crawl-links[\s\S]*?lazyLoad:\s*true/)
+  assert.match(config, /@quartz-community\/comments"?\r?\n\s*enabled:\s*false/)
+})

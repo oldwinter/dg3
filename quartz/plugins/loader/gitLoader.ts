@@ -1031,7 +1031,7 @@ export function validatePluginExternals(
     const content = fs.readFileSync(entryPoint, "utf-8")
 
     let peerDeps: string[] = []
-    const pluginDir = path.dirname(entryPoint).replace(/\/dist$/, "")
+    const pluginDir = path.dirname(entryPoint).replace(/[/\\]dist$/, "")
     const pkgPath = path.join(pluginDir, "package.json")
     if (fs.existsSync(pkgPath)) {
       try {

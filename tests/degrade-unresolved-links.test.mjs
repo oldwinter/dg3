@@ -154,6 +154,60 @@ describe("degradeHtmlContent", () => {
       assert.ok(!anchor.properties.className.includes("broken"))
     }
   })
+
+  test("degrades broken self-origin absolute and protocol-relative links while keeping valid ones clickable", () => {
+    const html = [
+      "<!DOCTYPE html><html><body><article>",
+      '<a href="https://garden.oldwinter.top/cards/上下文">valid abs</a>',
+      '<a href="https://garden.oldwinter.top/missing-abs">missing abs</a>',
+      '<a href="//garden.oldwinter.top/missing-proto">missing proto</a>',
+      '<a href="https://example.org/missing-external">external</a>',
+      "</article></body></html>",
+    ].join("")
+
+    const res = degradeHtmlContent(html, "index.html", emitted)
+    assert.equal(res.degradedCount, 2)
+    const anchors = collectElements(res.html, "a")
+    assert.equal(anchors.length, 2)
+    assert.equal(anchors[0].properties.href, "https://garden.oldwinter.top/cards/上下文")
+    assert.equal(anchors[1].properties.href, "https://example.org/missing-external")
+    assert.equal(collectElements(res.html, "span").length, 2)
+  })
+
+  test("does not corrupt data-class attributes when stripping .broken and preserves SVG anchors", () => {
+    const html = [
+      "<!DOCTYPE html><html><body><article>",
+      '<a data-class="broken" class="internal broken" href="./cards/上下文">valid</a>',
+      '<a class="broken" href="./cubox-sync">sole broken</a>',
+      '<svg><a href="./missing-svg"><text>keep svg</text></a></svg>',
+      "</article></body></html>",
+    ].join("")
+
+    const first = degradeHtmlContent(html, "index.html", emitted)
+    assert.equal(first.fixedBrokenClassCount, 2)
+    assert.equal(first.degradedCount, 0)
+    assert.ok(first.html.includes('data-class="broken" class="internal"'))
+    assert.ok(first.html.includes('<a href="./cubox-sync">sole broken</a>'))
+    assert.ok(first.html.includes('<svg><a href="./missing-svg"><text>keep svg</text></a></svg>'))
+
+    // Must be strictly idempotent on a second pass.
+    const second = degradeHtmlContent(first.html, "index.html", emitted)
+    assert.equal(second.html, first.html)
+    assert.equal(second.fixedBrokenClassCount, 0)
+  })
+
+  test("escapes HTML-special chars in sanitized path text and tolerates malformed percent-encoding", () => {
+    const html = [
+      "<!DOCTYPE html><html><body><article>",
+      '<a href="./%E0%A4%A" class="internal broken">Atlas/Secret/&lt;img onerror=alert(1)&gt;</a>',
+      "</article></body></html>",
+    ].join("")
+
+    const res = degradeHtmlContent(html, "index.html", emitted)
+    assert.equal(res.degradedCount, 1)
+    assert.ok(!res.html.includes("<img onerror=alert(1)>"))
+    assert.ok(res.html.includes("&lt;img onerror=alert(1)&gt;"))
+  })
 })
 
 describe("degradeUnresolvedLinks end-to-end fixture & 19 allowlisted canvases", () => {

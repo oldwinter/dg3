@@ -23,30 +23,21 @@
   & > .global-graph-outer > .global-graph-container {
     height: 85vh; // 从默认的80vh增加到85vh
     width: 85vw; // 从默认的80vw增加到85vw
-
-    // 确保全局图谱内部元素填满容器
-    & > .global-graph-container {
-      width: 100%;
-      height: 100%;
-
-      & > canvas {
-        width: 100% !important;
-        height: 100% !important;
-      }
-    }
   }
 }
 
-// afterBody区域的组件间距调整
-.page-body {
-  .backlinks {
-    margin-top: 2rem;
-    margin-bottom: 1rem;
-  }
-
-  .graph {
-    margin-top: 1rem;
-  }
+// 屏幕阅读器专用辅助类（避免 tableMarkdown / 脚注 live region 文本在视觉布局中露出）
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 // 解决左侧文件目录长文件名显示问题

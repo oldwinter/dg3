@@ -98,6 +98,19 @@ function extractSingleTextChild(node: Element): string | undefined {
   return child?.type === "text" ? child.value : undefined
 }
 
+function extractSingleCodeChild(node: Element): Element | undefined {
+  let codeChild: Element | undefined
+  for (const child of node.children) {
+    if (child.type === "text" && child.value.trim().length === 0) continue
+    if (child.type === "element" && isBareCodeElement(child) && !codeChild) {
+      codeChild = child
+      continue
+    }
+    return undefined
+  }
+  return codeChild
+}
+
 function isBareCodeElement(node: Element): boolean {
   return node.tagName === "code" && Object.keys(node.properties ?? {}).length === 0
 }
@@ -140,8 +153,8 @@ export function formatBasesDatesInHtml(html: string): string {
         (node.tagName === "tr" && classes.includes("bases-table-group-header"))
 
       if (inBasesTable && node.tagName === "td") {
-        const directCode = node.children.length === 1 ? node.children[0] : undefined
-        if (directCode?.type === "element" && isBareCodeElement(directCode)) {
+        const directCode = extractSingleCodeChild(node)
+        if (directCode) {
           const text = extractSingleTextChild(directCode)
           const parsed = text ? parseQuotedIsoTimestamp(text) : undefined
           if (parsed) {

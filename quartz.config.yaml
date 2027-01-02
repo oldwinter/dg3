@@ -110,6 +110,7 @@ plugins:
     options:
       markdownLinkResolution: shortest
       disableBrokenWikilinks: true
+      lazyLoad: true
     order: 60
   - source: "@quartz-community/description"
     enabled: true
@@ -232,7 +233,7 @@ plugins:
     order: 50
     options: {}
   - source: "@quartz-community/comments"
-    enabled: true
+    enabled: false
     order: 50
     options:
       provider: giscus

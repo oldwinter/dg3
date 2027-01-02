@@ -78,6 +78,9 @@ export function loadCanvasAllowlist(options = {}) {
       fail("invalid canvas allowlist entry")
     }
     const normalized = normalize(entry).trim()
+    if (normalized.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/.test(normalized)) {
+      fail("invalid canvas allowlist entry")
+    }
     if (!/\.canvas$/i.test(normalized)) fail("invalid canvas allowlist entry")
     if (
       restricted.test(normalized) ||
@@ -198,11 +201,20 @@ function checkNote(source, allowlist) {
   }
   if (
     ![true, "true"].includes(metadata?.publish) ||
-    String(metadata?.public).toLowerCase() === "false" ||
-    String(metadata?.draft).toLowerCase() === "true"
+    String(metadata?.public ?? "")
+      .trim()
+      .toLowerCase() === "false" ||
+    String(metadata?.draft ?? "")
+      .trim()
+      .toLowerCase() === "true"
   )
     fail("note lacks publication permission")
-  for (const alias of [metadata.permalink, metadata.aliases, metadata.alias].flat()) {
+  for (const alias of [
+    metadata.permalink,
+    metadata.slug,
+    metadata.aliases,
+    metadata.alias,
+  ].flat()) {
     if (typeof alias === "string") checkPath(alias, allowlist)
   }
 }
@@ -272,13 +284,23 @@ function checkCanvas(file, raw, context, allowlist) {
 
   for (const node of data.nodes) {
     if (!node || typeof node !== "object" || Array.isArray(node)) fail("invalid canvas node")
-    for (const field of ["text", "file", "url", "label", "subpath"]) {
+    for (const field of ["text", "file", "url", "label", "subpath", "background"]) {
       if (node[field] === undefined) continue
       if (typeof node[field] !== "string") fail("invalid canvas node field")
       checkCanvasText(node[field], allowlist, file)
     }
     if (node.type === "file" || node.file !== undefined) {
       checkCanvasFileNode(node.file, context, allowlist)
+    }
+    if (node.background !== undefined) {
+      const bg = node.background.trim()
+      // Obsidian Canvas uses single-digit/hex color tokens or vault image paths in node.background.
+      if (
+        bg &&
+        (/[\\/]/.test(bg) || /\.[a-z0-9]{2,10}$/i.test(bg) || /(?:^|\/)\.\.(?:\/|$)/.test(bg))
+      ) {
+        checkCanvasFileNode(bg, context, allowlist)
+      }
     }
     if (node.type === "link" || node.url !== undefined) {
       if (typeof node.url !== "string" || !/^https?:\/\//i.test(node.url.trim())) {
@@ -357,26 +379,27 @@ export function checkIndex(index, options = {}) {
   for (const [slug, page] of Object.entries(index)) {
     checkPath(slug, allowlist, { allowCanvasSlug: true })
     if (!page || typeof page !== "object" || Array.isArray(page)) fail("invalid index entry")
+    if (page.links !== undefined && !Array.isArray(page.links)) fail("invalid index entry")
     for (const reference of [page.filePath, page.slug, ...(page.links ?? [])]) {
       if (typeof reference === "string") checkPath(reference, allowlist, { allowCanvasSlug: true })
     }
     const isCanvasEntry = /\.canvas$/i.test(normalize(slug))
-    checkFields(page, allowlist, isCanvasEntry)
+    checkFields(page, allowlist, isCanvasEntry, slug)
   }
   return Object.keys(index).length
 }
 
-function checkFields(value, allowlist, isCanvasEntry = false) {
+function checkFields(value, allowlist, isCanvasEntry = false, currentFile = "") {
   if (typeof value === "string") {
-    if (isCanvasEntry) checkCanvasText(value, allowlist)
-    else checkText(value, allowlist)
+    if (isCanvasEntry) checkCanvasText(value, allowlist, currentFile)
+    else checkText(value, allowlist, currentFile)
   } else if (value && typeof value === "object") {
     for (const [key, child] of Object.entries(value)) {
-      if (key.toLowerCase() === "publish" && String(child).toLowerCase() === "false")
+      if (key.toLowerCase() === "publish" && String(child).trim().toLowerCase() === "false")
         fail("publish disabled in output")
-      if (isCanvasEntry) checkCanvasText(key, allowlist)
-      else checkText(key, allowlist)
-      checkFields(child, allowlist, isCanvasEntry)
+      if (isCanvasEntry) checkCanvasText(key, allowlist, currentFile)
+      else checkText(key, allowlist, currentFile)
+      checkFields(child, allowlist, isCanvasEntry, currentFile)
     }
   }
 }
@@ -386,7 +409,12 @@ export function checkOutput(root = "public", options = {}) {
   const files = [...walk(root, allowlist, { allowCanvasHtml: true })]
   const indexFile = join("static", "contentIndex.json")
   if (!files.includes(indexFile)) fail("missing content index")
-  const index = JSON.parse(readFileSync(join(root, indexFile), "utf8"))
+  let index
+  try {
+    index = JSON.parse(readFileSync(join(root, indexFile), "utf8").replace(/^\uFEFF/, ""))
+  } catch {
+    fail("malformed content index")
+  }
   const entries = checkIndex(index, { allowlist: allowlist.rawPaths })
   if (!index.index || !files.includes("index.html")) fail("missing garden homepage")
   const emitted = new Set(files.map((path) => path.replaceAll("\\", "/").normalize("NFC")))
@@ -418,9 +446,10 @@ if (import.meta.main) {
       if (!mode && existsSync("public")) console.log("Publication output OK", checkOutput())
     } else fail("unknown check")
   } catch (error) {
+    const message = error instanceof Error ? error.message : ""
     console.error(
-      error.message.startsWith("Publication blocked:")
-        ? error.message
+      message.startsWith("Publication blocked:")
+        ? message
         : "Publication blocked: unreadable or malformed input",
     )
     process.exitCode = 1

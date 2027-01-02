@@ -25,6 +25,7 @@ function makeHeadHtml(options: {
   frontmatter?: Record<string, unknown>
   withCustomOgImages?: boolean
   extraAdditionalHead?: StaticResources["additionalHead"]
+  externalResources?: Partial<StaticResources>
 }): string {
   const baseUrl = options.baseUrl ?? "garden.oldwinter.top"
   const cfg = {
@@ -68,8 +69,8 @@ function makeHeadHtml(options: {
       description: "花园导览描述",
     },
     externalResources: {
-      css: [],
-      js: [],
+      css: options.externalResources?.css ?? [],
+      js: options.externalResources?.js ?? [],
       additionalHead,
     },
   } as unknown as QuartzComponentProps
@@ -156,5 +157,38 @@ describe("Head meta URL percent-encoding", () => {
       extractMetaContent(html, "property", "twitter:url"),
       "https://garden.oldwinter.top/%E8%8A%B1%E5%9B%AD/%F0%9F%8D%80-%E8%8A%B1%E5%9B%AD%E5%AF%BC%E8%A7%88/index",
     )
+  })
+
+  test("loads Google Fonts non-render-blocking with CORS preconnect and modulepreloads postscript", () => {
+    const html = makeHeadHtml({
+      slug: "index",
+      externalResources: {
+        css: [{ content: "./index-deadbeef.css" }],
+        js: [
+          { src: "./prescript-12345678.js", loadTime: "beforeDOMReady", contentType: "external" },
+          {
+            src: "./postscript-87654321.js",
+            loadTime: "afterDOMReady",
+            moduleType: "module",
+            contentType: "external",
+          },
+        ],
+      },
+    })
+
+    assert.match(
+      html,
+      /<link rel="preconnect" href="https:\/\/fonts\.gstatic\.com" crossorigin="anonymous"/,
+    )
+    assert.match(
+      html,
+      /<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com\/css2[^"]*" media="print" data-async-stylesheet="true" data-persist="true"/,
+    )
+    assert.match(
+      html,
+      /<noscript><link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com\/css2/,
+    )
+    assert.match(html, /<link rel="modulepreload" href="\.\/postscript-87654321\.js"/)
+    assert.doesNotMatch(html, /cdnjs\.cloudflare\.com/)
   })
 })

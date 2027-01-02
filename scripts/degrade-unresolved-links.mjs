@@ -66,7 +66,7 @@ export function resolveTargetPathInEmitted(rawPath, emittedFiles) {
     return emittedFiles.has(indexCandidate) ? indexCandidate : null
   }
   if (emittedFiles.has(clean)) return clean
-  if (!clean.endsWith(".html")) {
+  if (!clean.toLowerCase().endsWith(".html")) {
     const htmlCandidate = clean + ".html"
     if (emittedFiles.has(htmlCandidate)) return htmlCandidate
     const indexCandidate = clean + "/index.html"
@@ -80,7 +80,7 @@ export function resolveInternalLinkTarget(fromHtmlFile, rawHref, emittedFiles) {
   const href = rawHref.trim()
   if (href === "") return { kind: "empty", exists: true }
   if (href.startsWith("#")) return { kind: "hash", exists: true }
-  if (href.startsWith("//") || URI_SCHEME_RE.test(href)) {
+  if (URI_SCHEME_RE.test(href) && !/^https?:/i.test(href)) {
     return { kind: "external", exists: true }
   }
 
@@ -156,11 +156,14 @@ function getClassList(node) {
 }
 
 function stripBrokenClassFromOpenTag(openTag) {
-  return openTag.replace(/(\bclass\s*=\s*)(["'])([^"']*)\2/i, (full, prefix, quote, value) => {
-    const tokens = value.split(/\s+/).filter((token) => token && token !== "broken")
-    if (tokens.length === 0) return ""
-    return `${prefix}${quote}${tokens.join(" ")}${quote}`
-  })
+  return openTag.replace(
+    /(\s)(class\s*=\s*)(["'])([^"']*)\3/i,
+    (full, leadingSpace, prefix, quote, value) => {
+      const tokens = value.split(/\s+/).filter((token) => token && token !== "broken")
+      if (tokens.length === 0) return ""
+      return `${leadingSpace}${prefix}${quote}${tokens.join(" ")}${quote}`
+    },
+  )
 }
 
 function findOpenTagEnd(html, node) {
@@ -193,9 +196,12 @@ export function degradeHtmlContent(html, fromHtmlFile, emittedFiles, options = {
   let fixedBrokenClassCount = 0
   let validInternalCount = 0
 
-  const walk = (node, insideReplacedAnchor) => {
+  const walk = (node, insideReplacedAnchor, insideSvg) => {
+    if (node.type === "element" && node.tagName === "svg") {
+      return
+    }
     if (node.type === "element" && node.tagName === "a") {
-      if (insideReplacedAnchor) return
+      if (insideReplacedAnchor || insideSvg) return
       const start = node.position?.start?.offset
       const end = node.position?.end?.offset
       if (typeof start !== "number" || typeof end !== "number") return
@@ -249,12 +255,12 @@ export function degradeHtmlContent(html, fromHtmlFile, emittedFiles, options = {
 
     if (Array.isArray(node.children)) {
       for (const child of node.children) {
-        walk(child, insideReplacedAnchor)
+        walk(child, insideReplacedAnchor, insideSvg)
       }
     }
   }
 
-  walk(tree, false)
+  walk(tree, false, false)
 
   if (edits.length === 0) {
     return { html, degradedCount, fixedBrokenClassCount, validInternalCount }
@@ -269,9 +275,10 @@ export function degradeHtmlContent(html, fromHtmlFile, emittedFiles, options = {
   return { html: output, degradedCount, fixedBrokenClassCount, validInternalCount }
 }
 
-export function cleanContentIndex(index, emittedFiles) {
+export function cleanContentIndex(index, emittedFiles, options = {}) {
   let deadIndexLinksRemoved = 0
   let richContentDegraded = 0
+  let richContentStripped = 0
   let modified = false
 
   for (const [slug, entry] of Object.entries(index)) {
@@ -293,17 +300,23 @@ export function cleanContentIndex(index, emittedFiles) {
     }
 
     if (typeof entry.richContent === "string" && entry.richContent.length > 0) {
-      const unescaped = unescapeHtml(entry.richContent)
-      const res = degradeHtmlContent(unescaped, `${slug}.html`, emittedFiles, { fragment: true })
-      if (res.degradedCount > 0 || res.fixedBrokenClassCount > 0) {
-        entry.richContent = escapeHtml(res.html)
-        richContentDegraded += res.degradedCount
+      if (options.stripRichContent === true) {
+        delete entry.richContent
+        richContentStripped++
         modified = true
+      } else {
+        const unescaped = unescapeHtml(entry.richContent)
+        const res = degradeHtmlContent(unescaped, `${slug}.html`, emittedFiles, { fragment: true })
+        if (res.degradedCount > 0 || res.fixedBrokenClassCount > 0) {
+          entry.richContent = escapeHtml(res.html)
+          richContentDegraded += res.degradedCount
+          modified = true
+        }
       }
     }
   }
 
-  return { modified, deadIndexLinksRemoved, richContentDegraded }
+  return { modified, deadIndexLinksRemoved, richContentDegraded, richContentStripped }
 }
 
 export function findBrokenInternalLinks(root = "public", emittedFiles = collectEmittedFiles(root)) {
@@ -342,7 +355,7 @@ export function findDeadContentIndexLinks(index, emittedFiles) {
   return dead
 }
 
-export function degradeUnresolvedLinks(root = "public") {
+export function degradeUnresolvedLinks(root = "public", options = {}) {
   const emittedFiles = collectEmittedFiles(root)
   let filesScanned = 0
   let filesModified = 0
@@ -367,12 +380,14 @@ export function degradeUnresolvedLinks(root = "public") {
 
   let deadIndexLinksRemoved = 0
   let richContentDegraded = 0
+  let richContentStripped = 0
   const indexPath = join(root, "static", "contentIndex.json")
   if (existsSync(indexPath)) {
     const index = JSON.parse(readFileSync(indexPath, "utf8"))
-    const cleaned = cleanContentIndex(index, emittedFiles)
+    const cleaned = cleanContentIndex(index, emittedFiles, options)
     deadIndexLinksRemoved = cleaned.deadIndexLinksRemoved
     richContentDegraded = cleaned.richContentDegraded
+    richContentStripped = cleaned.richContentStripped
     if (cleaned.modified) {
       writeFileSync(indexPath, JSON.stringify(index), "utf8")
     }
@@ -386,6 +401,7 @@ export function degradeUnresolvedLinks(root = "public") {
     validInternalLinks,
     deadIndexLinksRemoved,
     richContentDegraded,
+    richContentStripped,
   }
 }
 

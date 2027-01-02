@@ -144,14 +144,11 @@ function bindSearchFeedback() {
   cleanupSearchFeedback()
   updateSearchFeedback()
   if (typeof MutationObserver === "undefined") return
-  searchFeedbackObserver = new MutationObserver(() => updateSearchFeedback())
   const targets = document.querySelectorAll(".search-layout, .results-container")
-  if (targets.length === 0) {
-    searchFeedbackObserver.observe(document.body, { childList: true, subtree: true })
-  } else {
-    for (const target of targets) {
-      searchFeedbackObserver.observe(target, { childList: true, subtree: true })
-    }
+  if (targets.length === 0) return
+  searchFeedbackObserver = new MutationObserver(() => updateSearchFeedback())
+  for (const target of targets) {
+    searchFeedbackObserver.observe(target, { childList: true, subtree: true })
   }
   window.addCleanup(cleanupSearchFeedback)
 }

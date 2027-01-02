@@ -29,11 +29,12 @@ function satisfiesVersion(required: string | undefined, current: string): boolea
   if (!required) return true
 
   const parseVersion = (v: string) => {
-    const parts = v.replace(/^v/, "").split(".")
+    const cleaned = v.trim().replace(/^(?:>=|<=|>|<|\^|~|=)?\s*v?/, "")
+    const parts = cleaned.split(".")
     return {
-      major: parseInt(parts[0]) || 0,
-      minor: parseInt(parts[1]) || 0,
-      patch: parseInt(parts[2]) || 0,
+      major: parseInt(parts[0], 10) || 0,
+      minor: parseInt(parts[1], 10) || 0,
+      patch: parseInt(parts[2], 10) || 0,
     }
   }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -11,8 +11,9 @@ const repoRoot = fileURLToPath(new URL("../", import.meta.url))
 const actionPath = path.join(repoRoot, "action.sh")
 const skipOnWindows = process.platform === "win32"
 
-async function createWorkspace() {
+async function createWorkspace(t) {
   const root = await mkdtemp(path.join(tmpdir(), "dg3-theme-action-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
   const styles = path.join(root, "quartz", "styles")
   const theme = path.join(styles, "themes")
   const bin = path.join(root, "bin")
@@ -49,8 +50,8 @@ function runAction(workspace, ...args) {
 test(
   "rejects traversal-like theme names before invoking git",
   { skip: skipOnWindows },
-  async () => {
-    const workspace = await createWorkspace()
+  async (t) => {
+    const workspace = await createWorkspace(t)
     installFakeGit(workspace.bin, 'echo "$*" >> ' + shellQuote(workspace.gitLog) + "\nexit 99")
 
     const result = runAction(workspace, "../escape")
@@ -61,8 +62,8 @@ test(
   },
 )
 
-test("preserves the active theme when cloning fails", { skip: skipOnWindows }, async () => {
-  const workspace = await createWorkspace()
+test("preserves the active theme when cloning fails", { skip: skipOnWindows }, async (t) => {
+  const workspace = await createWorkspace(t)
   installFakeGit(workspace.bin, 'if [[ "$1" == "clone" ]]; then exit 42; fi')
 
   const result = runAction(workspace, "tokyo-night")
@@ -74,8 +75,8 @@ test("preserves the active theme when cloning fails", { skip: skipOnWindows }, a
 test(
   "never reuses or deletes a pre-existing quartz-themes directory",
   { skip: skipOnWindows },
-  async () => {
-    const workspace = await createWorkspace()
+  async (t) => {
+    const workspace = await createWorkspace(t)
     const existingCheckout = path.join(workspace.root, "quartz-themes")
     mkdirSync(existingCheckout)
     writeFileSync(path.join(existingCheckout, "keep.txt"), "user data\n")

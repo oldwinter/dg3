@@ -7,12 +7,24 @@
   const changeHandlerProperty = "__themeSwitcherChangeHandler"
   const shuffleHandlerProperty = "__themeSwitcherShuffleHandler"
   const isValidPreset = (preset) => presets.includes(preset)
+  const readStorage = () => {
+    try {
+      return localStorage.getItem(storageKey)
+    } catch {
+      return null
+    }
+  }
+  const writeStorage = (preset) => {
+    try {
+      localStorage.setItem(storageKey, preset)
+    } catch {}
+  }
   const readPreset = () => {
-    const storedPreset = localStorage.getItem(storageKey)
+    const storedPreset = readStorage()
     const preset = isValidPreset(storedPreset) ? storedPreset : defaultPreset
     document.documentElement.dataset.themePreset = preset
     if (storedPreset !== preset) {
-      localStorage.setItem(storageKey, preset)
+      writeStorage(preset)
     }
     return preset
   }
@@ -25,7 +37,7 @@
   }
   const applyPreset = (preset, dispatchChange) => {
     document.documentElement.dataset.themePreset = preset
-    localStorage.setItem(storageKey, preset)
+    writeStorage(preset)
     syncControls(preset)
     if (dispatchChange) {
       document.dispatchEvent(new CustomEvent("themepresetchange", { detail: { preset } }))
@@ -62,6 +74,7 @@
         const renderedPreset = document.documentElement.dataset.themePreset
         const currentPreset = isValidPreset(renderedPreset) ? renderedPreset : readPreset()
         const alternatives = presets.filter((preset) => preset !== currentPreset)
+        if (alternatives.length === 0) return
         const selectedPreset = alternatives[Math.floor(Math.random() * alternatives.length)]
         applyPreset(selectedPreset, true)
       }
